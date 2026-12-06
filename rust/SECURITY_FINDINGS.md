@@ -1,0 +1,106 @@
+# NGINX → Rust: security and compatibility findings
+
+**Policy:** This is a review backlog, **not** a list of confirmed vulnerabilities.
+Log findings during the C-to-Rust rewrite. **Defer behavioral/security-hardening
+changes until the full code port is complete**, unless an issue prevents safe
+research, testing, or further development. Keep exact original semantics in
+compatibility tests; record divergences explicitly if unavoidable.
+
+**Reference:** `alteredcarbonllc/nginx-rust`, branch `feat/tokio-runtime`,
+reviewed through commit `ee275918c` (2026-12-06). These findings concern the
+original C implementation unless the row says otherwise.
+
+## Findings
+
+### NRS-001 — Pointer past the end in HTTP-date scanning (C undefined-behavior candidate)
+
+- **Location:** `src/core/ngx_parse_time.c`, `ngx_parse_http_time()`.
+- **Evidence:** The first loop scans for `','` or `' '`; if neither occurs, `p`
+  reaches `end`. The following `for (p++; p < end; p++)` advances `p` beyond
+  the end of the object, then `end - p` is evaluated. In C this is outside
+  the bounds of defined pointer arithmetic even if the branch returns an error.
+- **Rust port:** `rust/crates/nginx-core/src/ngx_parse_http_time.rs` uses
+  integer offsets, checked slice access and `saturating_sub`.
+- **Status:** Source-level UB candidate; **no exploitation or runtime impact
+  demonstrated**. Verify with UBSan/ASan and targeted malformed-date tests.
+- **Action:** Audit C callers, path reachability, and hardening after full port.
+
+### NRS-002 — Direct pointer dereferences in HTTP-date parser (bounds-review item)
+
+- **Location:** `src/core/ngx_parse_time.c`, `ngx_parse_http_time()`.
+- **Evidence:** Uses `*p`, `*(p + 1)`, `*(p + 2)`, `*(p + 3)` while advancing
+  through several date grammars. Some length checks exist; **no specific
+  out-of-bounds read has been established** for these accesses.
+- **Rust port:** Bounds-checked byte access via `input.get(...)`.
+- **Status:** Needs branch-by-branch length proof or sanitizer/fuzz coverage;
+  **not a confirmed memory-safety vulnerability**.
+- **Action:** Review all truncation lengths and syntax paths after full port.
+
+### NRS-003 — Partial month-name validation in HTTP dates
+
+- **Location:** `src/core/ngx_parse_time.c`, `ngx_parse_http_time()`.
+- **Evidence:** Month dispatch uses only a few characters to distinguish
+  names, rather than checking all three characters of the abbreviation.
+- **Rust port:** Intentionally preserves the same shortcuts for differential
+  compatibility.
+- **Status:** Lenient input validation; security consequences **not established**.
+- **Action:** Evaluate whether strict parsing is desirable only after full port;
+  document any compatibility impact.
+
+### NRS-004 — Day zero accepted by the calendar-range check
+
+- **Location:** `src/core/ngx_parse_time.c`, `ngx_parse_http_time()`.
+- **Evidence:** After parsing two decimal digits for the day, the calendar
+  check rejects `day > mday[month]` (with a leap-day exception) but does not
+  reject `day == 0`.
+- **Rust port:** Intentionally retains C behavior.
+- **Status:** Invalid-date acceptance, **not a confirmed security vulnerability**.
+- **Action:** Add explicit compatibility/strictness regression cases and
+  determine whether a strict API should reject day zero after full port.
+
+### NRS-005 — Error sentinel collides with a legitimate Unix timestamp
+
+- **Location:** `src/core/ngx_parse_time.c`, `ngx_parse_http_time()`;
+  `rust/crates/nginx-core/src/ngx_parse_http_time.rs` public compatibility API.
+- **Evidence:** `-1` is used as `NGX_ERROR` even though it also represents
+  `1969-12-31T23:59:59Z` as a signed Unix timestamp. The Rust port retains
+  `i64` with the sentinel, not a distinct public `Result`.
+- **Status:** API ambiguity; no exploitation demonstrated.
+- **Action:** After full port, consider an internal `Result`-returning API with
+  a compatibility adapter at any NGINX-visible boundary.
+
+### NRS-006 — Signed left shift in MurmurHash2 C source (UB candidate)
+
+- **Location:** `src/core/ngx_murmurhash.c`, `ngx_murmur_hash2()`.
+- **Evidence:** `data[3] << 24` is evaluated after integer promotion of
+  `u_char` to `int` on typical 32-bit-int platforms. For byte values >= 128,
+  the mathematical result is not representable as a signed `int`: a C
+  undefined-behavior candidate despite subsequent use in `uint32_t`.
+- **Rust port:** Explicit `u32` byte assembly and `wrapping_mul` as intended
+  by the algorithm; reference vectors passed.
+- **Status:** Source-level UB candidate; no practical exploit established.
+- **Action:** Run minimal UBSan reproducer, evaluate compiler behavior and
+  any C compatibility constraints after the full port.
+
+### NRS-007 — Host-specific integer/time widths in existing differential tests
+
+- **Location:** `src/core/ngx_parse.c`, `src/core/ngx_string.c`,
+  `src/core/ngx_parse_time.c`; Rust ports and their fixtures.
+- **Evidence:** Current vectors and numeric limits were validated on Linux
+  x86_64 with 64-bit `size_t`/`off_t`/`time_t`/`ngx_int_t`. NGINX supports
+  other build configurations, whose maximum values and semantics can differ.
+- **Status:** Portability/coverage gap, **not a confirmed vulnerability**.
+- **Action:** After full port, decide supported target matrix and add reference
+  builds and differential tests for those targets.
+
+## Review state and workflow
+
+- All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
+- No security-driven source changes are authorized by this document.
+- When a new suspicious pattern is found, append a stable `NRS-###` entry with
+  C source path, function, evidence, Rust behavior (if already ported), degree
+  of verification, and post-port action.
+- On completion of the full port, triage all entries into: confirmed issue,
+  compatibility quirk, intentionally preserved behavior, or false alarm.
+- Before changing behavior, establish baseline differential, sanitizer and
+  fuzz tests; separately document intentional behavior changes.
