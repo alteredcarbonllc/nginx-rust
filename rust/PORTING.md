@@ -20,7 +20,7 @@ that alone does not establish full behavioral equivalence or production readines
 
 | `src/core/ngx_string.c` (`ngx_unescape_uri`: flags, pointer advances) | `nginx-core/src/ngx_string_unescape_uri.rs` | Differential tests pass (partial module) | `b51e128a0` | 16,384 C vectors × output/consumed/written; Linux x86_64 |
 
-| `src/core/ngx_string.c` (`ngx_escape_html`, `ngx_escape_json`) | `nginx-core/src/ngx_string_escape_html_json.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × extra length and bytes for both functions; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_escape_html`, `ngx_escape_json`) | `nginx-core/src/ngx_string_escape_html_json.rs` | Differential tests pass (partial module) | `1e0fe41ba` | 8,192 C vectors × extra length and bytes for both functions; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.
@@ -84,6 +84,8 @@ passed, not that the Rust NGINX server is production-ready.
 | `src/core/ngx_syslog.c` | Not started | — |
 | `src/core/ngx_thread_pool.c` | Not started | — |
 | `src/core/ngx_times.c` | Not started | — |
+
+Function-level coverage for `ngx_string.c`: [`STRING_PORT_AUDIT.md`](STRING_PORT_AUDIT.md) (pinned to `1e0fe41ba`).
 
 ## Porting gate
 
