@@ -7,7 +7,7 @@ research, testing, or further development. Keep exact original semantics in
 compatibility tests; record divergences explicitly if unavoidable.
 
 **Reference:** `alteredcarbonllc/nginx-rust`, branch `feat/tokio-runtime`,
-reviewed through commit `79972304f` (2026-12-06). These findings concern the
+reviewed through commit `f4bf0375b` (2026-12-06). These findings concern the
 original C implementation unless the row says otherwise.
 
 ## Findings
@@ -151,6 +151,39 @@ original C implementation unless the row says otherwise.
   exploitable vulnerability**. Security impact depends on callers and protocol.
 - **Action:** After the complete port, audit callers and whether strict Base64
   validation is desirable; document any backwards-compatibility break.
+
+### NRS-012 — C UTF-8 decoder accepts non-continuation high bytes
+
+- **Location:** `src/core/ngx_string.c`, `ngx_utf8_decode()`.
+- **Evidence:** Each following byte is rejected only when `i < 0x80`,
+  not when `(i & 0xc0) != 0x80`; consequently `0xc2 0xff` can return
+  a code point even though it is not valid UTF-8.
+- **Rust port:** Preserves this exact validation to match the C reference.
+- **Status:** Input-validation discrepancy; **not a confirmed vulnerability**.
+- **Action:** Review UTF-8 consumers and security expectations after full port.
+
+### NRS-013 — Zero-length `ngx_utf8_decode()` input violates C preconditions
+
+- **Location:** `src/core/ngx_string.c`, `ngx_utf8_decode()`.
+- **Evidence:** `u = **p` reads before checking `n`; `n - 1` underflows
+  when `n == 0`. Calling this function with no readable first byte can
+  read outside the supplied object or process unbounded bytes.
+- **Rust port:** Returns `None` for an empty input slice.
+- **Status:** C caller-precondition review item; reachability unknown.
+- **Action:** Audit callers and malformed/truncated inputs after full port.
+
+### NRS-014 — UTF-8 copying decrements output counter per iteration
+
+- **Location:** `src/core/ngx_string.c`, `ngx_utf8_cpystrn()`.
+- **Evidence:** `while (--n)` reduces `n` once, but its inner `while
+  (src < next)` may write 2-4 bytes for that iteration, then writes a
+  trailing NUL. Whether this exceeds destination capacity depends on
+  the caller's allocation and intended interpretation of `n`.
+- **Rust port:** Reproduces the observed output in an owned vector,
+  avoiding destination-buffer overflow in Rust.
+- **Status:** Bounds/contract review item; **not a confirmed vulnerability**.
+- **Action:** Check destination allocations and actual `n` arguments in
+  all original C call sites after the full port.
 
 ## Review state and workflow
 
