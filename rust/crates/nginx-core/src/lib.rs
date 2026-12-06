@@ -3,3 +3,5 @@
 pub mod ngx_murmurhash;
 
 pub mod ngx_crc32;
+
+pub mod ngx_parse;
