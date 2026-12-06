@@ -5,8 +5,8 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 32 directly mapped public functions + 2 integrated static Base64
-helpers = 34/46 definitions; 12 remaining.**
+**Coverage: 32 directly mapped public functions + 4 integrated static
+helpers = 36/46 definitions; 10 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
@@ -47,14 +47,16 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_dns_strcmp()` | 896 | `rust/crates/nginx-core/src/ngx_string_copy_compare.rs` |
 | `ngx_filename_cmp()` | 927 | `rust/crates/nginx-core/src/ngx_string_copy_compare.rs` |
 
-## Internal C helpers integrated into Rust (2)
+## Internal C helpers integrated into Rust (4)
 
 | C definition | Line | Rust equivalent | Coverage |
 | --- | ---: | --- | --- |
 | `ngx_encode_base64_internal()` | 1207 | `ngx_string_base64.rs::encode()` | Through public Base64 differential fixtures |
 | `ngx_decode_base64_internal()` | 1305 | `ngx_string_base64.rs::decode()` | Through public Base64 differential fixtures |
+| `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher pending |
+| `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher pending |
 
-## Remaining original definitions (12)
+## Remaining original definitions (10)
 
 | Dependency group | C definition | Line |
 | --- | --- | ---: |
@@ -63,8 +65,6 @@ equivalence**, a production-ready module, or a security audit.
 | Formatting / variadic interface | `ngx_snprintf()` | 137 |
 | Formatting / variadic interface | `ngx_slprintf()` | 151 |
 | Formatting / variadic interface | `ngx_vslprintf()` | 165 |
-| Formatting / variadic interface | `ngx_sprintf_num()` | 485 |
-| Formatting / variadic interface | `ngx_sprintf_str()` | 571 |
 | String red-black tree | `ngx_str_rbtree_insert_value()` | 1994 |
 | String red-black tree | `ngx_str_rbtree_lookup()` | 2034 |
 | Sorting / allocator | `ngx_sort()` | 2079 |
@@ -74,8 +74,9 @@ equivalence**, a production-ready module, or a security audit.
 ## Recommended sequence
 
 1. Three simple functions ported and verified against 8,192 original C vectors, including both filesystem case modes.
-2. Port formatting as a separate workstream: `ngx_sprintf*` and static helpers.
-   Explicitly specify a Rust-compatible API for C variadic arguments and platform widths.
+2. Two static formatting helpers ported and tested against 8,192 exact C vectors. Next port the
+   `ngx_sprintf*` variadic wrappers/dispatcher using a typed Rust argument API,
+   including platform widths and C variadic promotion rules.
 3. Coordinate `ngx_pstrdup()` with `ngx_palloc.c` and ownership/lifetime model.
 4. Coordinate string rbtree helpers with `ngx_rbtree.c` and node/sentinel types.
 5. Port `ngx_sort()` after allocator/callback contracts and verify stable-order semantics.

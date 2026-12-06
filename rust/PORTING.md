@@ -21,7 +21,8 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (`ngx_unescape_uri`: flags, pointer advances) | `nginx-core/src/ngx_string_unescape_uri.rs` | Differential tests pass (partial module) | `b51e128a0` | 16,384 C vectors × output/consumed/written; Linux x86_64 |
 
 | `src/core/ngx_string.c` (`ngx_escape_html`, `ngx_escape_json`) | `nginx-core/src/ngx_string_escape_html_json.rs` | Differential tests pass (partial module) | `1e0fe41ba` | 8,192 C vectors × extra length and bytes for both functions; Linux x86_64 |
-| `src/core/ngx_string.c` (`ngx_cpystrn`, `ngx_dns_strcmp`, `ngx_filename_cmp`) | `nginx-core/src/ngx_string_copy_compare.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × copy buffer/offset, DNS order, filename modes 0/1; Linux x86_64/C locale |
+| `src/core/ngx_string.c` (`ngx_cpystrn`, `ngx_dns_strcmp`, `ngx_filename_cmp`) | `nginx-core/src/ngx_string_copy_compare.rs` | Differential tests pass (partial module) | `371feebec` | 8,192 C vectors × copy buffer/offset, DNS order, filename modes 0/1; Linux x86_64/C locale |
+| `src/core/ngx_string.c` (`ngx_sprintf_num`, `ngx_sprintf_str`: static formatting helpers) | `nginx-core/src/ngx_string_format_helpers.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × width/cap/mode/raw-byte-string; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.

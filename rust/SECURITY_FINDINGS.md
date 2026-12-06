@@ -286,6 +286,30 @@ original C implementation unless the row says otherwise.
 - **Status:** Compatibility/caller-validation review item; **no exploitation demonstrated**.
 - **Action:** Audit upstream DNS-name normalization assumptions after full port.
 
+### NRS-023 — Formatting helper output capacity is a C caller contract
+
+- **Location:** `src/core/ngx_string.c`, `ngx_sprintf_num()` and `ngx_sprintf_str()`.
+- **Evidence:** Both C helpers accept a destination end pointer, but cannot
+  validate whether it belongs to the actual destination allocation. Wider
+  format fields are clipped at `last`; the unbounded `ngx_sprintf()` wrapper
+  passes `(void *) -1` as the end pointer and relies on caller storage.
+- **Rust port:** `ngx_string_format_helpers.rs` accepts bounded destination
+  slices and preserves truncation and byte ordering on valid C inputs.
+- **Status:** Caller-contract/portability review; **not a proven vulnerability**.
+- **Action:** Audit formatting call-site destination sizes after full port.
+
+### NRS-024 — C-string sentinel and pointer subtraction in hex-format helper
+
+- **Location:** `src/core/ngx_string.c`, `ngx_sprintf_str()`.
+- **Evidence:** `len == (size_t)-1` enables NUL-terminated reads, requiring a
+  readable terminator; hex branches check `buf < last - 1`, which may form
+  an out-of-object pointer if `last` is at the start of its allocation.
+- **Rust port:** Treats source slice boundaries as virtual NUL and writes only
+  complete hexadecimal byte pairs into bounded destination slices.
+- **Status:** Caller-precondition and potential C pointer-UB review item;
+  **not a confirmed reachable defect**.
+- **Action:** Review zero-capacity and unterminated call sites after full port.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
