@@ -2,24 +2,10 @@
 //! A `Result` replaces the C `NGX_ERROR` sentinel; numeric success values
 //! and invalid-input behavior are validated against the C implementation.
 
+use crate::ngx_string_numeric::{ngx_atoof, ngx_atosz};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParseError;
-
-fn decimal(data: &[u8], max: i64) -> Result<i64, ParseError> {
-    if data.is_empty() {
-        return Err(ParseError);
-    }
-    data.iter().try_fold(0_i64, |value, &b| {
-        if !b.is_ascii_digit() {
-            return Err(ParseError);
-        }
-        value
-            .checked_mul(10)
-            .and_then(|v| v.checked_add(i64::from(b - b'0')))
-            .filter(|&v| v <= max)
-            .ok_or(ParseError)
-    })
-}
 
 fn parse_with_suffix(data: &[u8], offset: bool) -> Result<i64, ParseError> {
     let (&last, _) = data.split_last().ok_or(ParseError)?;
@@ -35,9 +21,17 @@ fn parse_with_suffix(data: &[u8], offset: bool) -> Result<i64, ParseError> {
         &data[..data.len() - 1]
     };
     let max = if offset { i64::MAX } else { isize::MAX as i64 };
-    decimal(digits, max / scale)?
-        .checked_mul(scale)
-        .ok_or(ParseError)
+    let value = if offset {
+        ngx_atoof(digits).map_err(|_| ParseError)?
+    } else {
+        ngx_atosz(digits).map_err(|_| ParseError)? as i64
+    };
+
+    if value > max / scale {
+        return Err(ParseError);
+    }
+
+    value.checked_mul(scale).ok_or(ParseError)
 }
 
 pub fn ngx_parse_size(data: &[u8]) -> Result<isize, ParseError> {
