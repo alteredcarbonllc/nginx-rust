@@ -395,6 +395,25 @@ original C implementation unless the row says otherwise.
   with well-defined node ownership and lifetimes, test duplicate resolution
   after rotations, and audit tree APIs/callers. Keep hardening separate.
 
+### NRS-030 — Explicit memory erasure requires compiler-visible stores
+
+- **Location:** `src/core/ngx_string.c`, `ngx_explicit_memzero()`.
+- **Evidence:** The original C function zeroes exactly `n` bytes with
+  `ngx_memzero()` and follows the operation with `ngx_memory_barrier()`.
+  Removing or moving the final writes during optimization can undermine the
+  intended erasure contract even if byte-level tests pass.
+- **Rust port:** `ngx_string_explicit_memzero.rs` uses volatile single-byte
+  writes plus a `SeqCst` compiler fence. The narrow `unsafe` block is limited
+  to pointers derived from exclusive mutable slice elements. In an `-O3`
+  optimized LLVM IR smoke check, the volatile stores remain present; 8,192
+  original C fixtures also check the visible cleared region and guard bytes.
+- **Status:** Compiler/backend and integration review item, **not a confirmed
+  reachable vulnerability**. This does not promise clearing copies in
+  registers, swap, external allocations, or physical storage.
+- **Action:** Recheck optimized generated machine code and compiler support
+  on each target architecture, integrate with callers handling secrets,
+  and audit copies and ownership after the full port.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

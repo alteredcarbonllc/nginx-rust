@@ -27,7 +27,8 @@ that alone does not establish full behavioral equivalence or production readines
 
 | `src/core/ngx_string.c` (`ngx_sort`: stable insertion sort) | `nginx-core/src/ngx_string_sort.rs` | Differential tests pass (partial module) | `3550ac3b0` | 8,192 C vectors × output bytes/comparator calls; Linux x86_64 |
 | `src/core/ngx_string.c` (`ngx_pstrdup`: pool allocation and exact byte copy) | `nginx-core/src/ngx_string_pstrdup.rs` | Differential tests pass (partial module) | `5c29ab1f3` | 8,192 C vectors × size/request/failure/copy/guard; Linux x86_64 |
-| `src/core/ngx_string.c` (`ngx_str_rbtree_insert_value`, `ngx_str_rbtree_lookup`) | `nginx-core/src/ngx_string_rbtree.rs` | Differential tests pass (partial module) | This commit | 8,192 C scenarios × unbalanced node links/colors/lookups; actual rbtree rebalancing pending |
+| `src/core/ngx_string.c` (`ngx_str_rbtree_insert_value`, `ngx_str_rbtree_lookup`) | `nginx-core/src/ngx_string_rbtree.rs` | Differential tests pass (partial module) | `e7f9c0106` | 8,192 C scenarios × unbalanced node links/colors/lookups; actual rbtree rebalancing pending |
+| `src/core/ngx_string.c` (`ngx_explicit_memzero`: compiler-resistant wiping) | `nginx-core/src/ngx_string_explicit_memzero.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × exact wiped region and unchanged surrounding bytes; optimized volatile IR |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.

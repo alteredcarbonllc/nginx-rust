@@ -5,12 +5,12 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 40 directly mapped public functions + 4 integrated static
-helpers = 44/46 definitions; 2 remaining.**
+**Coverage: 41 directly mapped public functions + 4 integrated static
+helpers = 45/46 definitions; 1 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
-## Directly mapped functions (40)
+## Directly mapped functions (41)
 
 | C definition | Line | Rust source |
 | --- | ---: | --- |
@@ -52,6 +52,7 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sprintf()` | 123 | `rust/crates/nginx-core/src/ngx_string_formatter.rs` |
 | `ngx_sort()` | 2079 | `rust/crates/nginx-core/src/ngx_string_sort.rs` |
 | `ngx_pstrdup()` | 75 | `rust/crates/nginx-core/src/ngx_string_pstrdup.rs` |
+| `ngx_explicit_memzero()` | 2110 | `rust/crates/nginx-core/src/ngx_string_explicit_memzero.rs` |
 | `ngx_str_rbtree_insert_value()` | 1994 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
 | `ngx_str_rbtree_lookup()` | 2034 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
 
@@ -64,11 +65,10 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 | `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 
-## Remaining original definitions (2)
+## Remaining original definitions (1)
 
 | Dependency group | C definition | Line |
 | --- | --- | ---: |
-| Memory / conditional compilation | `ngx_explicit_memzero()` | 2110 |
 | Memory / conditional compilation | `ngx_memcpy()` | 2120 |
 
 ## Recommended sequence

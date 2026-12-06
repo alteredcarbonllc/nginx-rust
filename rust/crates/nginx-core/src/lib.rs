@@ -35,3 +35,5 @@ pub mod ngx_string_sort;
 pub mod ngx_string_pstrdup;
 
 pub mod ngx_string_rbtree;
+
+pub mod ngx_string_explicit_memzero;
