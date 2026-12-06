@@ -5,12 +5,12 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 41 directly mapped public functions + 4 integrated static
-helpers = 45/46 definitions; 1 remaining.**
+**Coverage: 42 directly mapped public functions + 4 integrated static
+helpers = 46/46 definitions; 0 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
-## Directly mapped functions (41)
+## Directly mapped functions (42)
 
 | C definition | Line | Rust source |
 | --- | ---: | --- |
@@ -53,6 +53,7 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sort()` | 2079 | `rust/crates/nginx-core/src/ngx_string_sort.rs` |
 | `ngx_pstrdup()` | 75 | `rust/crates/nginx-core/src/ngx_string_pstrdup.rs` |
 | `ngx_explicit_memzero()` | 2110 | `rust/crates/nginx-core/src/ngx_string_explicit_memzero.rs` |
+| `ngx_memcpy()` | 2120 | `rust/crates/nginx-core/src/ngx_string_memcpy.rs` |
 | `ngx_str_rbtree_insert_value()` | 1994 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
 | `ngx_str_rbtree_lookup()` | 2034 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
 
@@ -65,11 +66,12 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 | `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 
-## Remaining original definitions (1)
+## Remaining original definitions (0)
 
-| Dependency group | C definition | Line |
-| --- | --- | ---: |
-| Memory / conditional compilation | `ngx_memcpy()` | 2120 |
+All 46 original C function definitions have mapped Rust implementation or
+integrated internal helper coverage. This does **not** complete the module:
+header macros, cross-module dependencies, platform paths and runtime contracts
+still require separate integration review.
 
 ## Recommended sequence
 
@@ -81,8 +83,10 @@ equivalence**, a production-ready module, or a security audit.
    scenarios; full rotations, rebalancing, deletion and ownership from
    `ngx_rbtree.c` remain separate integration work.
 5. Stable `ngx_sort()` differential port verified with 8,192 original C records and comparator-call counts.
-6. Port `ngx_explicit_memzero()` and conditional `ngx_memcpy()` with explicit memory
-   erasure, compiler barriers and `NGX_MEMCPY_LIMIT` build-configuration review.
+6. `ngx_explicit_memzero()` and conditional `ngx_memcpy()` covered by original
+   C differential fixtures; the latter tests macro mode and four enabled
+   limits with a controlled, returning diagnostic/debug-point hook. Real
+   debug-point side effects remain an integration review item.
 7. Verify `ngx_string.h` declarations/macros, cross-module dependencies, and
    final differential/regression tests before marking `ngx_string.c` Complete.
 

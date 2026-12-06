@@ -414,6 +414,29 @@ original C implementation unless the row says otherwise.
   on each target architecture, integrate with callers handling secrets,
   and audit copies and ownership after the full port.
 
+### NRS-031 — Conditional memcpy diagnostics and nonoverlap caller contracts
+
+- **Location:** `src/core/ngx_string.c`, `ngx_memcpy()` and the conditional
+  `ngx_memcpy` / `ngx_cpymem` macros in `src/core/ngx_string.h`.
+- **Evidence:** With nonzero `NGX_MEMCPY_LIMIT`, `ngx_memcpy()` logs an alert
+  and calls `ngx_debug_point()` when `n` exceeds the configured limit, then
+  calls standard `memcpy()` if the debug point returns. At zero limit, the
+  header substitutes a void-valued `memcpy` macro with no logging. Like C
+  `memcpy`, overlapping source and destination are outside its valid contract.
+  A deployed debug point may terminate execution instead of returning.
+- **Rust port:** `ngx_string_memcpy.rs` uses nonoverlapping safe Rust slices,
+  validates lengths before mutation, and models the two compile modes with
+  `None` or `Some(limit)`. An injected event callback records the alert then
+  debug-point sequence; the adapter follows the returning-hook path. Its
+  typed slice return is deliberately not a claim that the C macro returns a
+  pointer. 8,192 differential fixtures exercise five C configurations.
+- **Status:** Compatibility / caller-contract review, **not a confirmed
+  reachable vulnerability**; abnormal debug-point side effects and actual
+  NGINX logging integration are not covered by this stage.
+- **Action:** After the complete port, audit callers and build flags,
+  integrate NGINX logging/debug handling, review overlap assumptions and
+  add target-platform / sanitizer tests before declaring full equivalence.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
