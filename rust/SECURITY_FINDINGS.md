@@ -339,6 +339,22 @@ original C implementation unless the row says otherwise.
 - **Action:** Audit format consumers and test additional platform widths and
   floating-point edge cases before marking full compatibility.
 
+
+### NRS-027 — `ngx_sort` depends on caller record-size and comparator contracts
+
+- **Location:** `src/core/ngx_string.c`, `ngx_sort()` (lines 2079–2106).
+- **Evidence:** The C implementation multiplies `n * size` and advances raw
+  pointers without validating the element size, allocation length or comparator
+  consistency. `ngx_alloc(size, ...)` can return NULL, causing a silent no-op.
+  `size == 0` and invalid pointers are outside the supported differential stage.
+- **Rust port:** `ngx_string_sort.rs` validates record alignment and size,
+  uses a fallible temporary allocation, and preserves C stable insertion-sort
+  output and comparator-call counts on valid layouts.
+- **Status:** Caller-contract and allocation-failure behavior review;
+  **no reachable vulnerability demonstrated**.
+- **Action:** After the full port, review callers and error propagation,
+  comparator consistency, overflow limits and allocation-failure handling.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

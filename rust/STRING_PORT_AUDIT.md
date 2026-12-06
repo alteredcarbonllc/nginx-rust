@@ -5,12 +5,12 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 32 directly mapped public functions + 4 integrated static
-helpers = 40/46 definitions; 6 remaining.**
+**Coverage: 37 directly mapped public functions + 4 integrated static
+helpers = 41/46 definitions; 5 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
-## Directly mapped functions (36)
+## Directly mapped functions (37)
 
 | C definition | Line | Rust source |
 | --- | ---: | --- |
@@ -50,6 +50,7 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_slprintf()` | 151 | `rust/crates/nginx-core/src/ngx_string_formatter.rs` |
 | `ngx_snprintf()` | 137 | `rust/crates/nginx-core/src/ngx_string_formatter.rs` |
 | `ngx_sprintf()` | 123 | `rust/crates/nginx-core/src/ngx_string_formatter.rs` |
+| `ngx_sort()` | 2079 | `rust/crates/nginx-core/src/ngx_string_sort.rs` |
 
 ## Internal C helpers integrated into Rust (4)
 
@@ -57,17 +58,16 @@ equivalence**, a production-ready module, or a security audit.
 | --- | ---: | --- | --- |
 | `ngx_encode_base64_internal()` | 1207 | `ngx_string_base64.rs::encode()` | Through public Base64 differential fixtures |
 | `ngx_decode_base64_internal()` | 1305 | `ngx_string_base64.rs::decode()` | Through public Base64 differential fixtures |
-| `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher pending |
-| `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher pending |
+| `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
+| `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 
-## Remaining original definitions (6)
+## Remaining original definitions (5)
 
 | Dependency group | C definition | Line |
 | --- | --- | ---: |
 | Allocation / pool | `ngx_pstrdup()` | 75 |
 | String red-black tree | `ngx_str_rbtree_insert_value()` | 1994 |
 | String red-black tree | `ngx_str_rbtree_lookup()` | 2034 |
-| Sorting / allocator | `ngx_sort()` | 2079 |
 | Memory / conditional compilation | `ngx_explicit_memzero()` | 2110 |
 | Memory / conditional compilation | `ngx_memcpy()` | 2120 |
 
@@ -77,7 +77,7 @@ equivalence**, a production-ready module, or a security audit.
 2. Four formatting entrypoints verified with typed Rust arguments and 8,192 original C vectors; no C varargs FFI.
 3. Coordinate `ngx_pstrdup()` with `ngx_palloc.c` and ownership/lifetime model.
 4. Coordinate string rbtree helpers with `ngx_rbtree.c` and node/sentinel types.
-5. Port `ngx_sort()` after allocator/callback contracts and verify stable-order semantics.
+5. Stable `ngx_sort()` differential port verified with 8,192 original C records and comparator-call counts.
 6. Port `ngx_explicit_memzero()` and conditional `ngx_memcpy()` with explicit memory
    erasure, compiler barriers and `NGX_MEMCPY_LIMIT` build-configuration review.
 7. Verify `ngx_string.h` declarations/macros, cross-module dependencies, and

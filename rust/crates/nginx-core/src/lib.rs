@@ -29,3 +29,5 @@ pub mod ngx_string_copy_compare;
 pub mod ngx_string_format_helpers;
 
 pub mod ngx_string_formatter;
+
+pub mod ngx_string_sort;
