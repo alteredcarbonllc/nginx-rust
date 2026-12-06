@@ -1,7 +1,7 @@
 # ngx_palloc.c — allocation contract and dependency preflight
 
 **Source checkpoint:** `5f8ac3f86`, `feat/tokio-runtime` (2026-12-06).
-**Status:** C reference established; Rust pool implementation **not yet started**.
+**Status:** Partial: original C allocation contract and Rust small-pool adapter differentially verified; full allocator integration pending.
 **Scope:** original `src/core/ngx_palloc.c` and `ngx_palloc.h` unchanged.
 
 ## Tested original C small-allocation behavior
@@ -47,3 +47,18 @@ allocations, rather than exposing references invalidated by vector growth.
 Next: port `ngx_create_pool` and small aligned/unaligned allocation into a
 safe Rust allocator with differential tests against this baseline; then
 handle large allocation and cleanup/lifecycle as separate phases.
+
+## Rust small-pool adapter (differential tests passed; integration pending)
+
+- `nginx-core/src/ngx_palloc.rs` models the five extracted C entrypoints on
+  Linux x86_64 (`NGX_DEBUG_PALLOC=0`), including exact offsets, block
+  topology, alignment increments, `current` and `failed` heuristics.
+- 8,192 original C allocation traces are preserved as
+  `tests/fixtures/palloc_small.tsv` and asserted by Rust tests.
+- Stable index/offset handles and independent owned byte buffers are used;
+  physical pointer alignment, byte-level uninitialized memory, pointer aliasing
+  and C ABI layout **are not** yet faithfully represented.
+- The allocator returns `NeedsLargeAllocation` when the C code would use
+  the not-yet-ported large allocation path; it is not a C-style NULL.
+- Do not mark `ngx_palloc.c` Complete. Large, cleanup, lifecycle,
+  platform configuration, and real `ngx_pstrdup` integration are pending.

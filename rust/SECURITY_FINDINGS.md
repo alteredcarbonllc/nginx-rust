@@ -437,6 +437,25 @@ original C implementation unless the row says otherwise.
   integrate NGINX logging/debug handling, review overlap assumptions and
   add target-platform / sanitizer tests before declaring full equivalence.
 
+### NRS-032 — Pool allocation handles, C pointers, and platform alignment
+
+- **Location:** `src/core/ngx_palloc.c`, `ngx_create_pool()`, `ngx_palloc_small()`,
+  `ngx_palloc_block()`, and `ngx_palloc.h`.
+- **Evidence:** Original C returns raw pointers within aligned pool blocks,
+  including zero-size requests, and relies on object lifetime through reset
+  or destruction. Small-block offsets and `failed`/`current` heuristics are
+  sensitive to 64-bit ABI, page size, alignment and build flags.
+- **Rust port:** The initial safe index/offset representation differentially
+  checks 8,192 original C layout traces, but `Box<[u8]>` addresses do not
+  guarantee the required physical 16-byte block alignment. The adapter does
+  not expose an ABI-compatible raw pointer and omits large allocations,
+  reset, destruction and cleanup. Therefore no drop-in equivalence is claimed.
+- **Status:** Compatibility and future ownership audit, **not a confirmed
+  reachable vulnerability**.
+- **Action:** When integrating the complete allocator, prove address alignment,
+  overlapping/zero-size allocation semantics, stable allocation lifetimes,
+  cleanup and failure paths on target platforms; then run sanitizers/fuzzing.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

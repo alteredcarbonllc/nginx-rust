@@ -29,6 +29,7 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (`ngx_pstrdup`: pool allocation and exact byte copy) | `nginx-core/src/ngx_string_pstrdup.rs` | Differential tests pass (partial module) | `5c29ab1f3` | 8,192 C vectors × size/request/failure/copy/guard; Linux x86_64 |
 | `src/core/ngx_string.c` (`ngx_str_rbtree_insert_value`, `ngx_str_rbtree_lookup`) | `nginx-core/src/ngx_string_rbtree.rs` | Differential tests pass (partial module) | `e7f9c0106` | 8,192 C scenarios × unbalanced node links/colors/lookups; actual rbtree rebalancing pending |
 | `src/core/ngx_string.c` (`ngx_explicit_memzero`: compiler-resistant wiping) | `nginx-core/src/ngx_string_explicit_memzero.rs` | Differential tests pass (partial module) | `acbb3d2de` | 8,192 C vectors × exact wiped region and unchanged surrounding bytes; optimized volatile IR |
+| `src/core/ngx_palloc.c` (small pool: `ngx_create_pool`, `ngx_palloc`, `ngx_pnalloc`, `ngx_palloc_small`, `ngx_palloc_block`) | `nginx-core/src/ngx_palloc.rs` | Differential tests pass (partial module) | This commit | 8,192 unmodified C allocation sequences × offsets, aligned/unaligned paths, block/current/failed states; large/lifecycle/cleanup pending |
 | `src/core/ngx_string.c` (`ngx_memcpy`: conditional function/macro and diagnostic hook) | `nginx-core/src/ngx_string_memcpy.rs` | Differential tests pass (partial module) | `fbfde4b53` | 8,192 C vectors × 5 limit modes (0/1/8/32/64); C macro void return vs function pointer; diagnostic hook |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
@@ -43,7 +44,7 @@ The Rust port preserves this in the differential compatibility API.
 
 Unit of progress: one original `src/core/*.c` translation unit.
 This inventory is pinned to original sources at `ae68ccbaf`.
-**4/43 completed**, **1/43 partial**, **38/43 not started**.
+**4/43 completed**, **2/43 partial**, **37/43 not started**.
 Partial function groups inside one C file do not count as completed
 modules. Completion here means the current differential porting gate
 passed, not that the Rust NGINX server is production-ready.
@@ -74,7 +75,7 @@ passed, not that the Rust NGINX server is production-ready.
 | `src/core/ngx_murmurhash.c` | Complete (differential) | `828731890` |
 | `src/core/ngx_open_file_cache.c` | Not started | — |
 | `src/core/ngx_output_chain.c` | Not started | — |
-| `src/core/ngx_palloc.c` | Not started | — |
+| `src/core/ngx_palloc.c` | Partial (small allocation subset) | See subset row above |
 | `src/core/ngx_parse.c` | Complete (differential) | `37dc6524d` |
 | `src/core/ngx_parse_time.c` | Complete (differential) | `4604c5bc1` |
 | `src/core/ngx_proxy_protocol.c` | Not started | — |

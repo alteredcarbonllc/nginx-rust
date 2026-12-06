@@ -39,3 +39,5 @@ pub mod ngx_string_rbtree;
 pub mod ngx_string_explicit_memzero;
 
 pub mod ngx_string_memcpy;
+
+pub mod ngx_palloc;
