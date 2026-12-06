@@ -7,7 +7,7 @@ research, testing, or further development. Keep exact original semantics in
 compatibility tests; record divergences explicitly if unavoidable.
 
 **Reference:** `alteredcarbonllc/nginx-rust`, branch `feat/tokio-runtime`,
-reviewed through commit `4861e4421` (2026-12-06). These findings concern the
+reviewed through commit `d5cb0a106` (2026-12-06). These findings concern the
 original C implementation unless the row says otherwise.
 
 ## Findings
@@ -100,11 +100,42 @@ original C implementation unless the row says otherwise.
   whether the search string's length fits inside the caller-supplied range.
   If `n` exceeds the available range, pointer arithmetic may fall outside the
   containing object; calling-contract assumptions require verification.
-- **Rust port:** This function has **not** been ported in the current step.
+- **Rust port:** `ngx_string_search.rs` uses bounded slices, checks that the
+  search bound fits in the provided input, and rejects impossible ranges.
+  This avoids invalid pointer arithmetic on inputs outside the C contract.
 - **Status:** Potential undefined-behavior candidate on invalid caller input;
   **not a confirmed reachable vulnerability**.
 - **Action:** After the full port, check all callers and malformed-input paths,
   and examine this boundary under sanitizers/fuzzing.
+
+### NRS-009 — NUL termination and needle-length preconditions in C substring search
+
+- **Location:** `src/core/ngx_string.c`: `ngx_strnstr()`, `ngx_strstrn()`,
+  `ngx_strcasestrn()` and related callers.
+- **Evidence:** The C implementations dereference the first needle byte and
+  traverse NUL-terminated arguments; `ngx_strstrn()` and `ngx_strcasestrn()`
+  assume `n` matches the needle length minus one. Missing NUL terminators or
+  inconsistent lengths can violate the implied readable-memory contract.
+- **Rust port:** `ngx_string_search.rs` accepts byte slices and derives the
+  needle length from the data; tests cover embedded NUL and bounded searches.
+- **Status:** Caller-precondition review item; **not a confirmed reachable
+  memory-safety vulnerability**.
+- **Action:** Audit all C callers, including buffer ownership and termination,
+  after the full port. Fuzz malformed or truncated arguments separately.
+
+### NRS-010 — Signed-char promotion in C case-insensitive substring search
+
+- **Location:** `src/core/ngx_string.c`, `ngx_strcasestrn()`.
+- **Evidence:** The first needle byte is read through `char *s2` and promoted
+  to `ngx_uint_t`. On Linux x86_64 where `char` is signed, bytes >= `0x80`
+  become large unsigned values and cannot equal the unsigned haystack byte.
+  The bounded `ngx_strlcasestrn()` receives `u_char *s2` and behaves differently.
+- **Rust port:** Explicitly preserves Linux signed-`char` matching semantics
+  for differential compatibility; this is *not* a generic Unicode fold.
+- **Status:** Observed C/Rust compatibility quirk; **not a demonstrated
+  security vulnerability**. Depends on target platform `char` signedness.
+- **Action:** After the complete port, assess callers and decide whether
+  platform-independent high-byte comparisons are an intentional improvement.
 
 ## Review state and workflow
 
