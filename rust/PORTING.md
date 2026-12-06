@@ -10,6 +10,7 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_murmurhash.c` | `nginx-core/src/ngx_murmurhash.rs` | Differential tests pass | `828731890` | 66 C vectors |
 | `src/core/ngx_crc32.c` and `ngx_crc32.h` | `nginx-core/src/ngx_crc32.rs` | Differential tests pass | `db68069ec` | 556 C vectors |
 | `src/core/ngx_parse.c` | `nginx-core/src/ngx_parse.rs` | Differential tests pass | This commit | 3,670 C vectors × 4 outputs; Linux x86_64 |
+| `src/core/ngx_parse_time.c` (`ngx_parse_http_time`) | `nginx-core/src/ngx_parse_http_time.rs` | Differential tests pass | This commit | 4,014 C vectors; Linux x86_64, 64-bit time_t |
 
 ## Porting gate
 
