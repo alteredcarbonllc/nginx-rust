@@ -21,3 +21,5 @@ pub mod ngx_string_utf8;
 pub mod ngx_string_escape_uri;
 
 pub mod ngx_string_unescape_uri;
+
+pub mod ngx_string_escape_html_json;

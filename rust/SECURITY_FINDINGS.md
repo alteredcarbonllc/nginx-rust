@@ -229,6 +229,32 @@ original C implementation unless the row says otherwise.
 - **Action:** After the full port, audit output allocation and in-place
   caller assumptions; investigate unusual input under sanitizers/fuzzing.
 
+### NRS-018 — HTML escape scope excludes single quotes (context audit)
+
+- **Location:** `src/core/ngx_string.c`, `ngx_escape_html()`.
+- **Evidence:** The original escapes only `<`, `>`, `&`, and double quote (`"`).
+  A single quote (`'`) is emitted unchanged; suitability depends on whether
+  callers insert the output into text, double-quoted, or single-quoted HTML
+  attributes. This is not a universal context-sensitive HTML sanitizer.
+- **Rust port:** `ngx_string_escape_html_json.rs` intentionally preserves the
+  same four substitutions, including unchanged apostrophes.
+- **Status:** Contextual encoding/caller review item; **not a confirmed
+  reachable injection vulnerability**.
+- **Action:** After complete port, audit HTML output contexts and determine
+  whether any callers require a context-specific encoding API.
+
+### NRS-019 — JSON escaping passes high bytes through without UTF-8 validation
+
+- **Location:** `src/core/ngx_string.c`, `ngx_escape_json()`.
+- **Evidence:** The function escapes JSON-special and control bytes but copies
+  all bytes `>= 0x80` unchanged. Invalid UTF-8 input therefore remains invalid
+  UTF-8 in output, unless an upstream contract ensures valid text.
+- **Rust port:** `ngx_string_escape_html_json.rs` preserves raw byte behavior
+  for compatibility rather than converting to a Unicode `str`.
+- **Status:** Input encoding contract review; **not a confirmed vulnerability**.
+- **Action:** After full port, check upstream input validation and consumers,
+  and decide if a separate strict Unicode JSON API is needed.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

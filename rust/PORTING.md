@@ -18,7 +18,9 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (UTF-8 subset: 3 functions) | `nginx-core/src/ngx_string_utf8.rs` | Differential tests pass (partial module) | `96c0d1365` | 7,386 C vectors × 3 functions; Linux x86_64 |
 | `src/core/ngx_string.c` (`ngx_escape_uri`: 8 modes) | `nginx-core/src/ngx_string_escape_uri.rs` | Differential tests pass (partial module) | `ae68ccbaf` | 8,192 C vectors × count and escaped bytes; Linux x86_64 |
 
-| `src/core/ngx_string.c` (`ngx_unescape_uri`: flags, pointer advances) | `nginx-core/src/ngx_string_unescape_uri.rs` | Differential tests pass (partial module) | This commit | 16,384 C vectors × output/consumed/written; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_unescape_uri`: flags, pointer advances) | `nginx-core/src/ngx_string_unescape_uri.rs` | Differential tests pass (partial module) | `b51e128a0` | 16,384 C vectors × output/consumed/written; Linux x86_64 |
+
+| `src/core/ngx_string.c` (`ngx_escape_html`, `ngx_escape_json`) | `nginx-core/src/ngx_string_escape_html_json.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × extra length and bytes for both functions; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.
