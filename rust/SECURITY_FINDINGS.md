@@ -355,6 +355,26 @@ original C implementation unless the row says otherwise.
 - **Action:** After the full port, review callers and error propagation,
   comparator consistency, overflow limits and allocation-failure handling.
 
+### NRS-028 — Pool-backed string duplication has caller length and lifetime contracts
+
+- **Location:** `src/core/ngx_string.c`, `ngx_pstrdup()`; allocation via
+  `src/core/ngx_palloc.c`, `ngx_pnalloc()`.
+- **Evidence:** The C function requests exactly `src->len` bytes and copies
+  exactly that number with `ngx_memcpy()`, without appending a NUL. It returns
+  NULL on allocation failure, and the returned pointer belongs to the pool.
+  Treating the returned bytes as a terminated string or retaining them after
+  pool destruction violates the caller contract. Source bounds are assumed.
+- **Rust port:** `ngx_string_pstrdup.rs` borrows a destination slice from an
+  injected allocator, checks capacity, copies exactly the input bytes and
+  returns `None` on allocation failure. The actual Rust pool implementation
+  and its lifetime semantics are **not yet integrated**.
+- **Status:** Caller-contract / integration review item, **not a confirmed
+  reachable vulnerability**; differential fixtures cover byte copying and
+  controlled allocation success/failure, not full NGINX pool lifecycle.
+- **Action:** After the full port, audit callers' termination assumptions,
+  allocation failures and pool ownership; integrate with the eventual
+  `ngx_palloc.c` Rust implementation and test pool lifetime behavior.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

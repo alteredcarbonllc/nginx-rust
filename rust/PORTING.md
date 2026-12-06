@@ -25,7 +25,8 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (`ngx_sprintf_num`, `ngx_sprintf_str`: static formatting helpers) | `nginx-core/src/ngx_string_format_helpers.rs` | Differential tests pass (partial module) | `c03522ef3` | 8,192 C vectors × width/cap/mode/raw-byte-string; Linux x86_64 |
 | `src/core/ngx_string.c` (`ngx_sprintf`, `ngx_snprintf`, `ngx_slprintf`, `ngx_vslprintf`) | `nginx-core/src/ngx_string_formatter.rs` | Differential tests pass (partial module) | `90e75d7f9` | 8,192 C vectors × 4 entrypoints; typed arguments, Linux x86_64 |
 
-| `src/core/ngx_string.c` (`ngx_sort`: stable insertion sort) | `nginx-core/src/ngx_string_sort.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × output bytes/comparator calls; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_sort`: stable insertion sort) | `nginx-core/src/ngx_string_sort.rs` | Differential tests pass (partial module) | `3550ac3b0` | 8,192 C vectors × output bytes/comparator calls; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_pstrdup`: pool allocation and exact byte copy) | `nginx-core/src/ngx_string_pstrdup.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × size/request/failure/copy/guard; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.
