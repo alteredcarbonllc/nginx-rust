@@ -16,7 +16,9 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (substring-search subset: 4 functions) | `nginx-core/src/ngx_string_search.rs` | Differential tests pass (partial module) | `79972304f` | 8,069 C vectors × 4 functions; Linux x86_64 |
 | `src/core/ngx_string.c` (hex/Base64 subset: 5 public functions) | `nginx-core/src/ngx_string_base64.rs` | Differential tests pass (partial module) | `f4bf0375b` | 11,792 C vectors × 5 functions; Linux x86_64 |
 | `src/core/ngx_string.c` (UTF-8 subset: 3 functions) | `nginx-core/src/ngx_string_utf8.rs` | Differential tests pass (partial module) | `96c0d1365` | 7,386 C vectors × 3 functions; Linux x86_64 |
-| `src/core/ngx_string.c` (`ngx_escape_uri`: 8 modes) | `nginx-core/src/ngx_string_escape_uri.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × count and escaped bytes; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_escape_uri`: 8 modes) | `nginx-core/src/ngx_string_escape_uri.rs` | Differential tests pass (partial module) | `ae68ccbaf` | 8,192 C vectors × count and escaped bytes; Linux x86_64 |
+
+| `src/core/ngx_string.c` (`ngx_unescape_uri`: flags, pointer advances) | `nginx-core/src/ngx_string_unescape_uri.rs` | Differential tests pass (partial module) | This commit | 16,384 C vectors × output/consumed/written; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.
@@ -25,6 +27,61 @@ Other results in the byte-string fixture remain exact comparisons.
 On Linux x86_64 with signed `char`, `ngx_strcasestrn()` cannot match a
 needle whose first byte is >= `0x80` due to C integer promotion.
 The Rust port preserves this in the differential compatibility API.
+
+## Stage 2 — core module inventory
+
+Unit of progress: one original `src/core/*.c` translation unit.
+This inventory is pinned to original sources at `ae68ccbaf`.
+**4/43 completed**, **1/43 partial**, **38/43 not started**.
+Partial function groups inside one C file do not count as completed
+modules. Completion here means the current differential porting gate
+passed, not that the Rust NGINX server is production-ready.
+
+| Original C module | Status | Reference |
+| --- | --- | --- |
+| `src/core/nginx.c` | Not started | — |
+| `src/core/ngx_array.c` | Not started | — |
+| `src/core/ngx_bpf.c` | Not started | — |
+| `src/core/ngx_buf.c` | Not started | — |
+| `src/core/ngx_conf_file.c` | Not started | — |
+| `src/core/ngx_connection.c` | Not started | — |
+| `src/core/ngx_cpuinfo.c` | Not started | — |
+| `src/core/ngx_crc32.c` | Complete (differential) | `db68069ec` |
+| `src/core/ngx_crypt.c` | Not started | — |
+| `src/core/ngx_cycle.c` | Not started | — |
+| `src/core/ngx_data.c` | Not started | — |
+| `src/core/ngx_file.c` | Not started | — |
+| `src/core/ngx_hash.c` | Not started | — |
+| `src/core/ngx_inet.c` | Not started | — |
+| `src/core/ngx_json.c` | Not started | — |
+| `src/core/ngx_json_parse.c` | Not started | — |
+| `src/core/ngx_json_unescape.c` | Not started | — |
+| `src/core/ngx_list.c` | Not started | — |
+| `src/core/ngx_log.c` | Not started | — |
+| `src/core/ngx_md5.c` | Not started | — |
+| `src/core/ngx_module.c` | Not started | — |
+| `src/core/ngx_murmurhash.c` | Complete (differential) | `828731890` |
+| `src/core/ngx_open_file_cache.c` | Not started | — |
+| `src/core/ngx_output_chain.c` | Not started | — |
+| `src/core/ngx_palloc.c` | Not started | — |
+| `src/core/ngx_parse.c` | Complete (differential) | `37dc6524d` |
+| `src/core/ngx_parse_time.c` | Complete (differential) | `4604c5bc1` |
+| `src/core/ngx_proxy_protocol.c` | Not started | — |
+| `src/core/ngx_queue.c` | Not started | — |
+| `src/core/ngx_radix_tree.c` | Not started | — |
+| `src/core/ngx_rbtree.c` | Not started | — |
+| `src/core/ngx_regex.c` | Not started | — |
+| `src/core/ngx_resolver.c` | Not started | — |
+| `src/core/ngx_rwlock.c` | Not started | — |
+| `src/core/ngx_sha1.c` | Not started | — |
+| `src/core/ngx_shmtx.c` | Not started | — |
+| `src/core/ngx_siphash.c` | Not started | — |
+| `src/core/ngx_slab.c` | Not started | — |
+| `src/core/ngx_spinlock.c` | Not started | — |
+| `src/core/ngx_string.c` | Partial (function groups) | See subset rows above |
+| `src/core/ngx_syslog.c` | Not started | — |
+| `src/core/ngx_thread_pool.c` | Not started | — |
+| `src/core/ngx_times.c` | Not started | — |
 
 ## Porting gate
 

@@ -201,6 +201,34 @@ original C implementation unless the row says otherwise.
 - **Action:** Audit callers and their allocation arithmetic after full port;
   exercise supported modes and boundary sizes with sanitizers/fuzzing.
 
+
+### NRS-016 — Permissive malformed-percent handling and early URI termination
+
+- **Location:** `src/core/ngx_string.c`, `ngx_unescape_uri()`.
+- **Evidence:** On malformed `%` sequences the C state machine can discard the
+  percent sign and/or subsequent bytes (`%Z` becomes `Z`, `%2Z` yields no
+  bytes). With `NGX_UNESCAPE_URI` or `NGX_UNESCAPE_REDIRECT` it stops after a
+  literal `?` or eligible decoded `%3F`, leaving unread source bytes.
+- **Rust port:** `ngx_string_unescape_uri.rs` reproduces both output and source
+  pointer advancement, including mixed flags and truncated sequences.
+- **Status:** Observed permissive parsing/early-stop behavior; **no proven
+  security vulnerability**. Impact requires auditing caller/protocol usage.
+- **Action:** After the full port, audit routing and validation consumers for
+  inconsistent interpretation of malformed encodings and query delimiters.
+
+### NRS-017 — Unescape destination capacity is a C caller precondition
+
+- **Location:** `src/core/ngx_string.c`, `ngx_unescape_uri()`.
+- **Evidence:** The C function receives a `dst` pointer but no output-buffer
+  capacity; callers must reserve adequate storage. Its emitted output is no
+  larger than the consumed input on valid readable buffers, but no dynamic
+  destination-bound check is performed.
+- **Rust port:** Uses an owned vector with checked reservation, preserving
+  output and pointer offsets without raw destination writes.
+- **Status:** Caller-contract audit item; **no reachable overflow proven**.
+- **Action:** After the full port, audit output allocation and in-place
+  caller assumptions; investigate unusual input under sanitizers/fuzzing.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
