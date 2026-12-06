@@ -5,12 +5,12 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 29 directly mapped public functions + 2 integrated static Base64
-helpers = 31/46 definitions; 15 remaining.**
+**Coverage: 32 directly mapped public functions + 2 integrated static Base64
+helpers = 34/46 definitions; 12 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
-## Directly mapped functions (29)
+## Directly mapped functions (32)
 
 | C definition | Line | Rust source |
 | --- | ---: | --- |
@@ -43,6 +43,9 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_unescape_uri()` | 1703 | `rust/crates/nginx-core/src/ngx_string_unescape_uri.rs` |
 | `ngx_escape_html()` | 1833 | `rust/crates/nginx-core/src/ngx_string_escape_html_json.rs` |
 | `ngx_escape_json()` | 1905 | `rust/crates/nginx-core/src/ngx_string_escape_html_json.rs` |
+| `ngx_cpystrn()` | 51 | `rust/crates/nginx-core/src/ngx_string_copy_compare.rs` |
+| `ngx_dns_strcmp()` | 896 | `rust/crates/nginx-core/src/ngx_string_copy_compare.rs` |
+| `ngx_filename_cmp()` | 927 | `rust/crates/nginx-core/src/ngx_string_copy_compare.rs` |
 
 ## Internal C helpers integrated into Rust (2)
 
@@ -51,13 +54,10 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_encode_base64_internal()` | 1207 | `ngx_string_base64.rs::encode()` | Through public Base64 differential fixtures |
 | `ngx_decode_base64_internal()` | 1305 | `ngx_string_base64.rs::decode()` | Through public Base64 differential fixtures |
 
-## Remaining original definitions (15)
+## Remaining original definitions (12)
 
 | Dependency group | C definition | Line |
 | --- | --- | ---: |
-| Simple byte/string operations | `ngx_cpystrn()` | 51 |
-| Simple byte/string operations | `ngx_dns_strcmp()` | 896 |
-| Simple byte/string operations | `ngx_filename_cmp()` | 927 |
 | Allocation / pool | `ngx_pstrdup()` | 75 |
 | Formatting / variadic interface | `ngx_sprintf()` | 123 |
 | Formatting / variadic interface | `ngx_snprintf()` | 137 |
@@ -73,7 +73,7 @@ equivalence**, a production-ready module, or a security audit.
 
 ## Recommended sequence
 
-1. Port `ngx_cpystrn()`, `ngx_dns_strcmp()`, and `ngx_filename_cmp()` with original C differential vectors.
+1. Three simple functions ported and verified against 8,192 original C vectors, including both filesystem case modes.
 2. Port formatting as a separate workstream: `ngx_sprintf*` and static helpers.
    Explicitly specify a Rust-compatible API for C variadic arguments and platform widths.
 3. Coordinate `ngx_pstrdup()` with `ngx_palloc.c` and ownership/lifetime model.

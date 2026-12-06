@@ -255,6 +255,37 @@ original C implementation unless the row says otherwise.
 - **Action:** After full port, check upstream input validation and consumers,
   and decide if a separate strict Unicode JSON API is needed.
 
+### NRS-020 — `ngx_cpystrn()` destination capacity and source termination contract
+
+- **Location:** `src/core/ngx_string.c`, `ngx_cpystrn()`.
+- **Evidence:** For `n > 0`, the original writes up to `n` bytes, including a
+  terminal NUL; it has no destination-capacity parameter and assumes a
+  readable NUL-terminated source (or at least `n-1` readable bytes).
+- **Rust port:** Bounds-checks the destination slice, returns the equivalent
+  pointer offset, and treats the slice boundary as an implicit source NUL.
+- **Status:** C caller-precondition review item; **no vulnerability proven**.
+- **Action:** Audit C callers' buffer sizes after full port.
+
+### NRS-021 — File-name comparison depends on build mode and C locale
+
+- **Location:** `src/core/ngx_string.c`, `ngx_filename_cmp()`.
+- **Evidence:** Case folding is enabled only for `NGX_HAVE_CASELESS_FILESYSTEM`.
+  When enabled, `tolower()` depends on the active C locale. Slash sorts
+  below other non-NUL bytes, but an actual NUL is handled separately.
+- **Rust port:** Exposes the build-mode choice explicitly and matches both
+  original C builds under C locale, preserving byte-wise slash ordering.
+- **Status:** Portability and configuration-review item; **not a vulnerability**.
+- **Action:** Audit target builds, locale assumptions and call sites after port.
+
+### NRS-022 — DNS comparison is an ASCII byte-order contract, not IDNA
+
+- **Location:** `src/core/ngx_string.c`, `ngx_dns_strcmp()`.
+- **Evidence:** Only ASCII `A`–`Z` is folded, and dot is remapped to space
+  for ordering after a mismatch. Non-ASCII bytes are not Unicode-folded.
+- **Rust port:** Intentionally preserves the original C byte semantics.
+- **Status:** Compatibility/caller-validation review item; **no exploitation demonstrated**.
+- **Action:** Audit upstream DNS-name normalization assumptions after full port.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
