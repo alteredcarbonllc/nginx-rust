@@ -98,3 +98,25 @@ handle large allocation and cleanup/lifecycle as separate phases.
 - Physical alignment of the original *small* `Box<[u8]>` blocks, 32-bit
   platforms, OOM fault injection, cross-allocator pointer ABI, reset/destroy
   and cleanup remain separate integration work. The core count stays 4/43.
+
+## Pool reset and destroy (differential tests passed; cleanup integration pending)
+
+- Exact original C `ngx_reset_pool` and `ngx_destroy_pool` bodies are extracted
+  with the existing 9 allocation definitions. 8,192 seeded mixed C traces
+  match an independent Python state/free-count model; Rust fixtures replay
+  the same requests and validate results on the pinned x86_64 ABI.
+- On reset C frees all live large allocations and detaches large records,
+  retains the linked small blocks, resets `current` and all `failed` counters,
+  and sets **every** block's `last` to `sizeof(ngx_pool_t)` (80), including
+  secondary blocks whose first allocation originally started at 32.
+- Rust invalidates prior small allocations with a pool epoch and prior large
+  allocations with monotonically increasing generations, including slot
+  reuse after reset. This is stronger safe-handle behavior than C raw pointers.
+- `NgxPool::destroy(self)` consumes the pool and drops owned memory; the
+  returned stats count released live large allocations and small blocks.
+- This audit intentionally registers **no C cleanup handlers**. NGINX
+  destruction runs cleanup callbacks before freeing memory, while reset does
+  not run callbacks and leaves the cleanup list intact; the Rust cleanup
+  registration/handler semantics remain a **blocking separate port**.
+- The old Rust `Box<[u8]>` small-block physical alignment and cross-pool
+  handle ownership/FFI contracts remain to be audited. No completion claim.

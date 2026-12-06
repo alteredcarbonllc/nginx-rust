@@ -496,6 +496,27 @@ original C implementation unless the row says otherwise.
   failure paths and pool lifecycle, and check FFI/caller contracts before
   declaring the pool allocator a drop-in replacement.
 
+### NRS-035 — Pool reset invalidates storage while retaining cleanup pointers
+
+- **Location:** `src/core/ngx_palloc.c`, `ngx_reset_pool()` and
+  `ngx_destroy_pool()`.
+- **Evidence:** Original C reset frees all tracked large allocations, resets
+  every small-block cursor to the full `ngx_pool_t` size, clears large-record
+  and chain roots, but **does not clear the cleanup list** or invoke handlers.
+  A subsequently reused pool may overwrite memory backing registered cleanup
+  records. Destruction runs callbacks before freeing tracked large and small
+  allocations. Caller lifetime and reset contracts must be audited.
+- **Rust port:** Epoch-tagged small handles and monotonic large generations
+  reject stale accesses after reset. `destroy(self)` consumes the pool and
+  drops owned buffers. No cleanup handler registration is modeled, so the
+  8,192 differential C traces are intentionally cleanup-free.
+- **Status:** Caller-contract/lifetime review; **not a confirmed reachable
+  exploit**. C-to-Rust physical pointer and cross-pool handle equivalence
+  remain unverified.
+- **Action:** Port cleanup registration/dispatch, test cleanup ordering and
+  reset behavior, review callers for reset with registered cleanup pointers,
+  and add sanitizers and lifetime tests before integration.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

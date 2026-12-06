@@ -8,7 +8,7 @@
 //! Allocations contain initialized bytes (unlike uninitialized C malloc).
 //! `ngx_pmemalign` adds independently aligned allocations using a narrowly
 //! scoped `std::alloc` wrapper with matching deallocation layout. Small-pool
-//! physical block alignment, injected OOM, destroy/reset and cleanup remain
+//! physical block alignment, injected OOM and cleanup remain
 //! separate integration work. Stable handles include a generation, so stale
 //! large allocation handles are invalid after a record is reused.
 
@@ -102,6 +102,13 @@ struct LargeRecord {
 pub struct NgxPool {
     small: NgxSmallPool,
     large: Vec<LargeRecord>,
+    next_generation: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NgxPoolDestroyStats {
+    pub freed_blocks: usize,
+    pub freed_large: usize,
 }
 
 impl NgxPool {
@@ -109,8 +116,35 @@ impl NgxPool {
         Ok(Self {
             small: NgxSmallPool::new(pool_size)?,
             large: Vec::new(),
+            next_generation: 1,
         })
     }
+    fn fresh_generation(&mut self) -> usize {
+        let current = self.next_generation;
+        self.next_generation = current.checked_add(1).expect("large generation exhausted");
+        current
+    }
+
+    /// NGINX reset frees tracked large allocations, retains all small blocks,
+    /// resets all small cursors to the full pool-header offset, and discards
+    /// large-record metadata. It does NOT run or clear C cleanup callbacks;
+    /// cleanup registration is not yet implemented by this Rust adapter.
+    pub fn reset(&mut self) {
+        self.large.clear();
+        self.small.reset();
+    }
+
+    /// Consumes the pool and drops all owned small/large allocations.
+    /// Only the no-registered-cleanup path of original C is modeled.
+    pub fn destroy(self) -> NgxPoolDestroyStats {
+        let stats = NgxPoolDestroyStats {
+            freed_blocks: self.small.block_count(),
+            freed_large: self.large_states().filter(|&live| live).count(),
+        };
+        drop(self);
+        stats
+    }
+
     pub fn max_small(&self) -> usize {
         self.small.max_small()
     }
@@ -153,14 +187,15 @@ impl NgxPool {
         // If this fails, Rust drops the aligned buffer before returning.
         self.small.palloc(16).map_err(NgxAlignError::Metadata)?;
         let slot = self.large.len();
+        let generation = self.fresh_generation();
         self.large.push(LargeRecord {
             bytes: None,
             aligned: Some(aligned),
-            generation: 1,
+            generation,
         });
         Ok(NgxPoolAllocation::Large {
             slot,
-            generation: 1,
+            generation,
             len: size,
         })
     }
@@ -184,10 +219,11 @@ impl NgxPool {
                 .map_err(|_| NgxSmallPoolError::OutOfMemory)?;
             buffer.resize(size, 0);
             let bytes = buffer.into_boxed_slice();
+            let generation = self.fresh_generation();
             let slot = if let Some(index) = (0..self.large.len()).rev().take(5).find(|&index| {
                 self.large[index].bytes.is_none() && self.large[index].aligned.is_none()
             }) {
-                self.large[index].generation = self.large[index].generation.wrapping_add(1);
+                self.large[index].generation = generation;
                 self.large[index].bytes = Some(bytes);
                 index
             } else {
@@ -198,7 +234,7 @@ impl NgxPool {
                 self.large.push(LargeRecord {
                     bytes: Some(bytes),
                     aligned: None,
-                    generation: 1,
+                    generation,
                 });
                 index
             };

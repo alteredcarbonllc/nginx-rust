@@ -6,7 +6,7 @@
 //! The offsets follow the original C ABI on the fixture's Linux x86_64 build;
 //! the *physical pointers* of `Box<[u8]>` are NOT guaranteed 16-byte aligned.
 //! This is not a drop-in raw-pointer/ABI replacement. In particular, the
-//! large-allocation path, reset/destroy, cleanup and debug PALLOC are pending.
+//! large-allocation path and debug PALLOC are pending; reset is modeled without cleanup.
 
 const FIRST_HEADER: usize = 80; // sizeof(ngx_pool_t) on pinned x86_64 ABI
 const FOLLOWING_HEADER: usize = 32; // sizeof(ngx_pool_data_t)
@@ -27,6 +27,7 @@ pub struct NgxSmallAllocation {
     block: usize,
     offset: usize,
     len: usize,
+    epoch: usize,
 }
 
 impl NgxSmallAllocation {
@@ -75,6 +76,7 @@ pub struct NgxSmallPool {
     pool_size: usize,
     max: usize,
     current: usize,
+    epoch: usize,
     blocks: Vec<Block>,
 }
 
@@ -89,6 +91,7 @@ impl NgxSmallPool {
             pool_size,
             max: (pool_size - FIRST_HEADER).min(SMALL_MAX),
             current: 0,
+            epoch: 1,
             blocks: vec![first],
         })
     }
@@ -138,6 +141,7 @@ impl NgxSmallPool {
                     block: index,
                     offset,
                     len: size,
+                    epoch: self.epoch,
                 });
             }
         }
@@ -159,19 +163,38 @@ impl NgxSmallPool {
             block: index,
             offset: FOLLOWING_HEADER,
             len: size,
+            epoch: self.epoch,
         })
+    }
+
+    /// NGINX reset keeps every block, but starts all block cursors at
+    /// `sizeof(ngx_pool_t)` (80), even secondary blocks previously starting
+    /// at 32. Epoch invalidates every previously issued small handle.
+    pub fn reset(&mut self) {
+        self.epoch = self.epoch.checked_add(1).expect("pool epoch exhausted");
+        self.current = 0;
+        for block in &mut self.blocks {
+            block.last = FIRST_HEADER;
+            block.failed = 0;
+        }
     }
 
     /// Borrow actual bytes belonging to an allocation. Bytes are zeroed at
     /// construction (unlike NGINX's uninitialized pool memory); the tests
     /// compare layout, not the uninitialized byte contents of the C original.
     pub fn bytes(&self, id: NgxSmallAllocation) -> Option<&[u8]> {
+        if id.epoch != self.epoch {
+            return None;
+        }
         self.blocks
             .get(id.block)?
             .storage
             .get(id.offset..id.offset.checked_add(id.len)?)
     }
     pub fn bytes_mut(&mut self, id: NgxSmallAllocation) -> Option<&mut [u8]> {
+        if id.epoch != self.epoch {
+            return None;
+        }
         self.blocks
             .get_mut(id.block)?
             .storage
