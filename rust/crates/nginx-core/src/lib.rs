@@ -27,3 +27,5 @@ pub mod ngx_string_escape_html_json;
 pub mod ngx_string_copy_compare;
 
 pub mod ngx_string_format_helpers;
+
+pub mod ngx_string_formatter;

@@ -310,6 +310,35 @@ original C implementation unless the row says otherwise.
   **not a confirmed reachable defect**.
 - **Action:** Review zero-capacity and unterminated call sites after full port.
 
+### NRS-025 — C formatting varargs and caller-supplied buffer bounds
+
+- **Location:** `src/core/ngx_string.c`, `ngx_sprintf()`, `ngx_snprintf()`,
+  `ngx_slprintf()`, `ngx_vslprintf()`.
+- **Evidence:** `ngx_sprintf()` uses an effectively unbounded `last` pointer;
+  all entrypoints depend on the caller providing the exact C argument types
+  expected by format specifiers. A mismatch is outside the valid varargs
+  contract. The bounded variants rely on caller-supplied buffer limits.
+- **Rust port:** `ngx_string_formatter.rs` uses checked typed arguments and
+  bounded destination slices; valid typed cases match original C references.
+- **Status:** Contract and compatibility review item; **no confirmed
+  reachable vulnerability**.
+- **Action:** Audit actual caller formats, buffer allocations, and platform
+  type widths after full port; keep compatibility and hardening separate.
+
+### NRS-026 — Floating-point formatting has range and precision assumptions
+
+- **Location:** `src/core/ngx_string.c`, `ngx_vslprintf()` (`%f`).
+- **Evidence:** The C formatter converts a double to `int64_t` and builds a
+  fractional scale in `ngx_uint_t`; out-of-range values or excessive precision
+  may violate arithmetic preconditions. This differential stage exercises
+  finite in-range fractions and a bounded precision matrix.
+- **Rust port:** Rejects values/precision that cannot be represented safely,
+  without claiming C-equivalence outside its defined arithmetic domain.
+- **Status:** Caller-contract and portability review; **no confirmed
+  reachable security vulnerability**.
+- **Action:** Audit format consumers and test additional platform widths and
+  floating-point edge cases before marking full compatibility.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
