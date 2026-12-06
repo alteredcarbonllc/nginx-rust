@@ -120,3 +120,27 @@ handle large allocation and cleanup/lifecycle as separate phases.
   registration/handler semantics remain a **blocking separate port**.
 - The old Rust `Box<[u8]>` small-block physical alignment and cross-pool
   handle ownership/FFI contracts remain to be audited. No completion claim.
+
+## Cleanup registration and callback dispatch (differential tests passed; OS integration pending)
+
+- Four additional original C entrypoints are extracted unchanged, for 15
+  total pool functions. 8,192 deterministic cleanup-registration and handler
+  traces are compared with an independent Python state model and replayed by
+  the Rust fixture test. The C harness replaces close/unlink with deterministic
+  system-call stubs; **no real file operation is demonstrated**.
+- `ngx_pool_cleanup_add` takes 24 bytes of ordinary aligned pool space for
+  its node, and optional data from the same pool allocator. Nodes are linked
+  newest-first; on destroy, active callbacks run before storage is freed.
+- `ngx_pool_run_cleanup_file` searches from the head for the first matching
+  close-only callback and nulls its handler after execution. A delete-file
+  callback is not eligible for the early-close search. Delete/unlink errors
+  ignore ENOENT; simulated close errors log alerts and other delete errors
+  log criticals. Those are stubbed observable **events**, not real syscalls.
+- `NgxCleanupPool` is a safe wrapper over `NgxPool`, with typed callbacks and
+  no direct mutable access to the underlying pool. It deliberately rejects
+  `try_reset()` after cleanup registration. The original C does not reject
+  this sequence, but retains potentially stale cleanup pointers after reset.
+- Still pending: real OS file handles, file paths, error propagation and log
+  integration; arbitrary callbacks and C ABI; injected OOM, cross-pool identity,
+  allocator failure/side-effect semantics, platform/debug variants and complete
+  integration review. Keep `ngx_palloc.c` Partial and the core count at 4/43.

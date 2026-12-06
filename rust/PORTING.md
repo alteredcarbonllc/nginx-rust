@@ -29,7 +29,8 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (`ngx_pstrdup`: pool allocation and exact byte copy) | `nginx-core/src/ngx_string_pstrdup.rs` | Differential tests pass (partial module) | `5c29ab1f3` | 8,192 C vectors × size/request/failure/copy/guard; Linux x86_64 |
 | `src/core/ngx_string.c` (`ngx_str_rbtree_insert_value`, `ngx_str_rbtree_lookup`) | `nginx-core/src/ngx_string_rbtree.rs` | Differential tests pass (partial module) | `e7f9c0106` | 8,192 C scenarios × unbalanced node links/colors/lookups; actual rbtree rebalancing pending |
 | `src/core/ngx_string.c` (`ngx_explicit_memzero`: compiler-resistant wiping) | `nginx-core/src/ngx_string_explicit_memzero.rs` | Differential tests pass (partial module) | `acbb3d2de` | 8,192 C vectors × exact wiped region and unchanged surrounding bytes; optimized volatile IR |
-| `src/core/ngx_palloc.c` (`ngx_reset_pool`, `ngx_destroy_pool`: lifecycle without registered cleanup) | `nginx-core/src/ngx_palloc_lifecycle.rs`, `ngx_palloc.rs`, `ngx_palloc_large.rs` | Differential tests pass (partial module) | This commit | 8,192 original C mixed allocations/reset/destroy traces × block cursors, free counts, record reuse and stale-handle revocation; cleanup handlers pending |
+| `src/core/ngx_palloc.c` (`ngx_pool_cleanup_add`, `ngx_pool_run_cleanup_file`, `ngx_pool_cleanup_file`, `ngx_pool_delete_file`) | `nginx-core/src/ngx_palloc_cleanup.rs` | Differential tests pass (partial module) | This commit | 8,192 C traces × 24-byte cleanup metadata, LIFO dispatch, one-shot close, simulated unlink/close errors; OS calls, C callback ABI and reset-after-registration pending |
+| `src/core/ngx_palloc.c` (`ngx_reset_pool`, `ngx_destroy_pool`: lifecycle without registered cleanup) | `nginx-core/src/ngx_palloc_lifecycle.rs`, `ngx_palloc.rs`, `ngx_palloc_large.rs` | Differential tests pass (partial module) | `55748a5e9` | 8,192 original C mixed allocations/reset/destroy traces × block cursors, free counts, record reuse and stale-handle revocation; cleanup handlers pending |
 | `src/core/ngx_palloc.c` (`ngx_pmemalign`: physical alignment + fresh large record) | `nginx-core/src/ngx_palloc_large.rs` | Differential tests pass (partial module) | `5fc05e131` | 8,192 C vectors × mixed ordinary/aligned allocations, POSIX alignment, metadata order, invalid alignment and free; lifecycle/ABI pending |
 | `src/core/ngx_palloc.c` (large: `ngx_palloc_large`, `ngx_pfree`, `ngx_pcalloc`) | `nginx-core/src/ngx_palloc_large.rs` | Differential tests pass (partial module) | `3c69b2183` | 8,192 original C sequences × record reuse, small metadata, free status, calloc; raw pointer ABI, alignment, failure injection, reset/cleanup pending |
 | `src/core/ngx_palloc.c` (small pool: `ngx_create_pool`, `ngx_palloc`, `ngx_pnalloc`, `ngx_palloc_small`, `ngx_palloc_block`) | `nginx-core/src/ngx_palloc.rs` | Differential tests pass (partial module) | `323563e70` | 8,192 unmodified C allocation sequences × offsets, aligned/unaligned paths, block/current/failed states; large/lifecycle/cleanup pending |
@@ -78,7 +79,7 @@ passed, not that the Rust NGINX server is production-ready.
 | `src/core/ngx_murmurhash.c` | Complete (differential) | `828731890` |
 | `src/core/ngx_open_file_cache.c` | Not started | — |
 | `src/core/ngx_output_chain.c` | Not started | — |
-| `src/core/ngx_palloc.c` | Partial (allocation and lifecycle subsets) | See subset rows above |
+| `src/core/ngx_palloc.c` | Partial (allocation, lifecycle and cleanup subsets) | See subset rows above |
 | `src/core/ngx_parse.c` | Complete (differential) | `37dc6524d` |
 | `src/core/ngx_parse_time.c` | Complete (differential) | `4604c5bc1` |
 | `src/core/ngx_proxy_protocol.c` | Not started | — |

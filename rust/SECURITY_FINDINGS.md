@@ -517,6 +517,25 @@ original C implementation unless the row says otherwise.
   reset behavior, review callers for reset with registered cleanup pointers,
   and add sanitizers and lifetime tests before integration.
 
+### NRS-036 — Cleanup callbacks, reset lifetime and file-system side effects
+
+- **Location:** `src/core/ngx_palloc.c`, `ngx_pool_cleanup_add`,
+  `ngx_pool_run_cleanup_file`, `ngx_pool_cleanup_file` and `ngx_pool_delete_file`.
+- **Evidence:** Original NGINX holds cleanup entries in pool memory and
+  invokes active callbacks in newest-first order on destroy. A file-close
+  cleanup may be run early exactly once. `ngx_reset_pool` leaves cleanup
+  pointers intact even while recycling their backing memory.
+- **Rust port:** The typed `NgxCleanupPool` wrapper differentially checks
+  8,192 original C traces using simulated close/unlink hooks. It explicitly
+  forbids reset after any cleanup registration rather than claiming safe
+  compatibility with potentially dangling original C pointers. Its event
+  sink does not perform real OS I/O or support arbitrary C callbacks.
+- **Status:** Compatibility/lifecycle and security-review item, **not a
+  confirmed reachable exploit**.
+- **Action:** Audit NGINX reset callers, design real file/FD ownership and
+  callback APIs with exact-once semantics, inject OS/OOM failures, and run
+  sanitizer and integration tests before claiming a drop-in port.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
