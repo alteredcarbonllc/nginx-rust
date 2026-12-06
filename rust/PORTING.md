@@ -14,10 +14,9 @@ that alone does not establish full behavioral equivalence or production readines
 | `src/core/ngx_string.c` (numeric subset: 6 functions) | `nginx-core/src/ngx_string_numeric.rs` | Differential tests pass (partial module) | ee275918c | 5,224 C vectors × 6 functions; Linux x86_64 |
 | `src/core/ngx_string.c` (byte-string subset: 7 functions) | `nginx-core/src/ngx_string_basic.rs` | Differential tests pass (partial module) | `d5cb0a106` | 6,536 C vectors × 7 functions; Linux x86_64/glibc |
 | `src/core/ngx_string.c` (substring-search subset: 4 functions) | `nginx-core/src/ngx_string_search.rs` | Differential tests pass (partial module) | `79972304f` | 8,069 C vectors × 4 functions; Linux x86_64 |
-
 | `src/core/ngx_string.c` (hex/Base64 subset: 5 public functions) | `nginx-core/src/ngx_string_base64.rs` | Differential tests pass (partial module) | `f4bf0375b` | 11,792 C vectors × 5 functions; Linux x86_64 |
-
-| `src/core/ngx_string.c` (UTF-8 subset: 3 functions) | `nginx-core/src/ngx_string_utf8.rs` | Differential tests pass (partial module) | This commit | 7,386 C vectors × 3 functions; Linux x86_64 |
+| `src/core/ngx_string.c` (UTF-8 subset: 3 functions) | `nginx-core/src/ngx_string_utf8.rs` | Differential tests pass (partial module) | `96c0d1365` | 7,386 C vectors × 3 functions; Linux x86_64 |
+| `src/core/ngx_string.c` (`ngx_escape_uri`: 8 modes) | `nginx-core/src/ngx_string_escape_uri.rs` | Differential tests pass (partial module) | This commit | 8,192 C vectors × count and escaped bytes; Linux x86_64 |
 
 For `ngx_memn2cmp()`, differential tests compare the **sign** of the
 result. The C `memcmp()` contract does not guarantee its magnitude.

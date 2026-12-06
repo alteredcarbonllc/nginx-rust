@@ -185,6 +185,22 @@ original C implementation unless the row says otherwise.
 - **Action:** Check destination allocations and actual `n` arguments in
   all original C call sites after the full port.
 
+
+### NRS-015 — Unchecked escape type and destination capacity (caller-contract audit)
+
+- **Location:** `src/core/ngx_string.c`, `ngx_escape_uri()`.
+- **Evidence:** The C implementation indexes `map[type]` and `map_char[type]`
+  without checking the numeric `type` (supported values: 0..7). When `dst` is
+  non-NULL, the function writes either 1 or 3 bytes per input byte, with no
+  destination capacity parameter. Both behaviors depend on caller preconditions.
+- **Rust port:** `ngx_string_escape_uri.rs` rejects unsupported modes with
+  `None` and uses a dynamically allocated buffer sized from checked counts.
+  All valid modes preserve NGINX's output and count semantics.
+- **Status:** Possible out-of-bounds behavior if C caller preconditions are
+  violated; **no reachable vulnerability has been established**.
+- **Action:** Audit callers and their allocation arithmetic after full port;
+  exercise supported modes and boundary sizes with sanitizers/fuzzing.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

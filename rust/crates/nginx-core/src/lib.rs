@@ -17,3 +17,5 @@ pub mod ngx_string_search;
 pub mod ngx_string_base64;
 
 pub mod ngx_string_utf8;
+
+pub mod ngx_string_escape_uri;
