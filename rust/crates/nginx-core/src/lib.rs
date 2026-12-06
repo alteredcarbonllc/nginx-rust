@@ -33,3 +33,5 @@ pub mod ngx_string_formatter;
 pub mod ngx_string_sort;
 
 pub mod ngx_string_pstrdup;
+
+pub mod ngx_string_rbtree;

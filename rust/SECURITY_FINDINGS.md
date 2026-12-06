@@ -375,6 +375,26 @@ original C implementation unless the row says otherwise.
   allocation failures and pool ownership; integrate with the eventual
   `ngx_palloc.c` Rust implementation and test pool lifetime behavior.
 
+### NRS-029 — String tree lookup and insertion depend on node ownership and rebalancing
+
+- **Location:** `src/core/ngx_string.c`, `ngx_str_rbtree_insert_value()` and
+  `ngx_str_rbtree_lookup()`; `src/core/ngx_rbtree.c` balances the full tree.
+- **Evidence:** The C insertion callback orders by `ngx_uint_t` key, byte
+  length and raw `memcmp`, with identical triples going right. It establishes
+  parent links and red color using a sentinel. Lookup takes a 32-bit hash,
+  returning the first exact match encountered on its search path. External
+  `ngx_rbtree_insert()` balances the tree after this callback; stale pointers
+  or bypassing rebalancing change behavior and can lead to deep trees.
+- **Rust port:** An index-based, owned-byte representation matches 8,192
+  *unmodified original C* unbalanced insertion/lookup scenarios, including
+  node links, colors, hash collisions, duplicates and embedded NUL. This
+  adapter is **not** the full NGINX red-black-tree implementation.
+- **Status:** Integration and caller-contract review; **no demonstrated
+  reachable vulnerability**.
+- **Action:** After the complete port, integrate a full rotation-aware tree
+  with well-defined node ownership and lifetimes, test duplicate resolution
+  after rotations, and audit tree APIs/callers. Keep hardening separate.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

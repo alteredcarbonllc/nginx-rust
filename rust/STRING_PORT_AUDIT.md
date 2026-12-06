@@ -5,12 +5,12 @@
 **Scope:** `src/core/ngx_string.c`; header-only macros and inline functions are
 not part of this 46-function count and require separate coverage review.
 
-**Coverage: 38 directly mapped public functions + 4 integrated static
-helpers = 42/46 definitions; 4 remaining.**
+**Coverage: 40 directly mapped public functions + 4 integrated static
+helpers = 44/46 definitions; 2 remaining.**
 This is differential-test coverage, **not a claim of complete functional
 equivalence**, a production-ready module, or a security audit.
 
-## Directly mapped functions (38)
+## Directly mapped functions (40)
 
 | C definition | Line | Rust source |
 | --- | ---: | --- |
@@ -52,6 +52,8 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sprintf()` | 123 | `rust/crates/nginx-core/src/ngx_string_formatter.rs` |
 | `ngx_sort()` | 2079 | `rust/crates/nginx-core/src/ngx_string_sort.rs` |
 | `ngx_pstrdup()` | 75 | `rust/crates/nginx-core/src/ngx_string_pstrdup.rs` |
+| `ngx_str_rbtree_insert_value()` | 1994 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
+| `ngx_str_rbtree_lookup()` | 2034 | `rust/crates/nginx-core/src/ngx_string_rbtree.rs` |
 
 ## Internal C helpers integrated into Rust (4)
 
@@ -62,12 +64,10 @@ equivalence**, a production-ready module, or a security audit.
 | `ngx_sprintf_num()` | 485 | `ngx_string_format_helpers.rs::ngx_sprintf_num()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 | `ngx_sprintf_str()` | 571 | `ngx_string_format_helpers.rs::ngx_sprintf_str()` | 8,192 C differential fixtures; formatting dispatcher differentially verified |
 
-## Remaining original definitions (4)
+## Remaining original definitions (2)
 
 | Dependency group | C definition | Line |
 | --- | --- | ---: |
-| String red-black tree | `ngx_str_rbtree_insert_value()` | 1994 |
-| String red-black tree | `ngx_str_rbtree_lookup()` | 2034 |
 | Memory / conditional compilation | `ngx_explicit_memzero()` | 2110 |
 | Memory / conditional compilation | `ngx_memcpy()` | 2120 |
 
@@ -77,7 +77,9 @@ equivalence**, a production-ready module, or a security audit.
 2. Four formatting entrypoints verified with typed Rust arguments and 8,192 original C vectors; no C varargs FFI.
 3. `ngx_pstrdup()` byte semantics covered with an injected pool allocation contract and
    8,192 original C fixtures; integrate real `ngx_palloc.c` lifetimes separately.
-4. Coordinate string rbtree helpers with `ngx_rbtree.c` and node/sentinel types.
+4. String rbtree insertion and lookup callbacks ported with 8,192 original C
+   scenarios; full rotations, rebalancing, deletion and ownership from
+   `ngx_rbtree.c` remain separate integration work.
 5. Stable `ngx_sort()` differential port verified with 8,192 original C records and comparator-call counts.
 6. Port `ngx_explicit_memzero()` and conditional `ngx_memcpy()` with explicit memory
    erasure, compiler barriers and `NGX_MEMCPY_LIMIT` build-configuration review.
