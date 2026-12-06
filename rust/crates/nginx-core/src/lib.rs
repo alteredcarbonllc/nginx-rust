@@ -13,3 +13,5 @@ pub mod ngx_string_numeric;
 pub mod ngx_string_basic;
 
 pub mod ngx_string_search;
+
+pub mod ngx_string_base64;

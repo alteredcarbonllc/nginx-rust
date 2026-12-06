@@ -7,7 +7,7 @@ research, testing, or further development. Keep exact original semantics in
 compatibility tests; record divergences explicitly if unavoidable.
 
 **Reference:** `alteredcarbonllc/nginx-rust`, branch `feat/tokio-runtime`,
-reviewed through commit `d5cb0a106` (2026-12-06). These findings concern the
+reviewed through commit `79972304f` (2026-12-06). These findings concern the
 original C implementation unless the row says otherwise.
 
 ## Findings
@@ -136,6 +136,21 @@ original C implementation unless the row says otherwise.
   security vulnerability**. Depends on target platform `char` signedness.
 - **Action:** After the complete port, assess callers and decide whether
   platform-independent high-byte comparisons are an intentional improvement.
+
+
+### NRS-011 — Base64 decoder ignores suffix after first padding character
+
+- **Location:** `src/core/ngx_string.c`, `ngx_decode_base64_internal()`.
+- **Evidence:** The C decoder scans until the first `=` and validates/decodes
+  only the preceding prefix; it does not inspect the remainder of the input.
+  For example, `Zg==garbage` decodes to `f`. Noncanonical padding and suffixes
+  may therefore be accepted by the original implementation.
+- **Rust port:** `ngx_string_base64.rs` reproduces this behavior for differential
+  compatibility on Linux x86_64; malformed prefixes are still rejected.
+- **Status:** Confirmed permissive parsing behavior, **not a demonstrated
+  exploitable vulnerability**. Security impact depends on callers and protocol.
+- **Action:** After the complete port, audit callers and whether strict Base64
+  validation is desirable; document any backwards-compatibility break.
 
 ## Review state and workflow
 
