@@ -7,7 +7,7 @@ research, testing, or further development. Keep exact original semantics in
 compatibility tests; record divergences explicitly if unavoidable.
 
 **Reference:** `alteredcarbonllc/nginx-rust`, branch `feat/tokio-runtime`,
-reviewed through commit `ee275918c` (2026-12-06). These findings concern the
+reviewed through commit `4861e4421` (2026-12-06). These findings concern the
 original C implementation unless the row says otherwise.
 
 ## Findings
@@ -92,6 +92,19 @@ original C implementation unless the row says otherwise.
 - **Status:** Portability/coverage gap, **not a confirmed vulnerability**.
 - **Action:** After full port, decide supported target matrix and add reference
   builds and differential tests for those targets.
+
+### NRS-008 — Pointer subtraction before string buffer in C case-insensitive search (precondition audit)
+
+- **Location:** `src/core/ngx_string.c`, `ngx_strlcasestrn()`.
+- **Evidence:** The C implementation evaluates `last -= n` before checking
+  whether the search string's length fits inside the caller-supplied range.
+  If `n` exceeds the available range, pointer arithmetic may fall outside the
+  containing object; calling-contract assumptions require verification.
+- **Rust port:** This function has **not** been ported in the current step.
+- **Status:** Potential undefined-behavior candidate on invalid caller input;
+  **not a confirmed reachable vulnerability**.
+- **Action:** After the full port, check all callers and malformed-input paths,
+  and examine this boundary under sanitizers/fuzzing.
 
 ## Review state and workflow
 

@@ -9,3 +9,5 @@ pub mod ngx_parse;
 pub mod ngx_parse_http_time;
 
 pub mod ngx_string_numeric;
+
+pub mod ngx_string_basic;
