@@ -456,6 +456,24 @@ original C implementation unless the row says otherwise.
   overlapping/zero-size allocation semantics, stable allocation lifetimes,
   cleanup and failure paths on target platforms; then run sanitizers/fuzzing.
 
+### NRS-033 — Large pool record reuse and pointer-lifetime differences
+
+- **Location:** `src/core/ngx_palloc.c`, `ngx_palloc_large()`,
+  `ngx_pfree()` and `ngx_pcalloc()`.
+- **Evidence:** The C allocator tracks separately allocated memory in
+  `ngx_pool_large_t` records, reuses a NULL record found within the first
+  five probes, and only frees pointers present in the large-record list.
+  `ngx_pcalloc()` clears the entire returned memory region.
+- **Rust port:** A typed handle with a generation counter preserves
+  C-observable allocation/record metadata and freeing behavior on valid
+  operation traces while rejecting stale handles after reuse. This is
+  safer than C pointer equality but not binary ABI or raw-pointer parity.
+  The backing buffers are initialized and target ABI alignment is not proven.
+- **Status:** Lifecycle/compatibility review, **not a demonstrated
+  reachable vulnerability**.
+- **Action:** Port reset/destroy and cleanup, target-aligned allocations,
+  injected failures and real ownership integration before claiming parity.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

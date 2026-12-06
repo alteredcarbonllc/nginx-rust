@@ -62,3 +62,20 @@ handle large allocation and cleanup/lifecycle as separate phases.
   the not-yet-ported large allocation path; it is not a C-style NULL.
 - Do not mark `ngx_palloc.c` Complete. Large, cleanup, lifecycle,
   platform configuration, and real `ngx_pstrdup` integration are pending.
+
+## Mixed small/large allocation, free, and calloc (differential tests passed; integration pending)
+
+- Extracts 8 unchanged C definitions (`ngx_create_pool`, `ngx_palloc`,
+  `ngx_pnalloc`, `ngx_palloc_small`, `ngx_palloc_block`, `ngx_palloc_large`,
+  `ngx_pfree`, `ngx_pcalloc`) and checks 8,192 mixed operation traces against
+  an independent allocation/record-reuse state model.
+- C `ngx_pool_large_t` metadata records take 16 bytes of small-pool space;
+  the allocator probes only the newest five records for reuse of empty slots.
+- `ngx_pcalloc` zeroes small and large byte ranges; `ngx_pfree` returns
+  `NGX_DECLINED` for small pointers, frees tracked large pointers.
+- Rust uses generation-bound handles, not raw pointer equality. It rejects
+  stale handles after reuse; zero-initialized backing allocation buffers
+  are not a byte-for-byte model of uninitialized C malloc.
+- Not yet covered: `ngx_pmemalign`, reset/destroy, cleanup callbacks,
+  `NGX_DEBUG_PALLOC`, injected allocation failures, physical pointer alignment
+  and integration with pool-borrowed `ngx_pstrdup`.
