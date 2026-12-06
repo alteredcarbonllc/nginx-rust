@@ -6,11 +6,15 @@
 //! from the newest, up to five nodes. This Rust adapter models the metadata
 //! and borrow/lifetime rules without claiming C pointer/ABI equivalence.
 //! Allocations contain initialized bytes (unlike uninitialized C malloc).
-//! Actual pointer alignment, injected OOM, destroy/reset, and cleanup are
+//! `ngx_pmemalign` adds independently aligned allocations using a narrowly
+//! scoped `std::alloc` wrapper with matching deallocation layout. Small-pool
+//! physical block alignment, injected OOM, destroy/reset and cleanup remain
 //! separate integration work. Stable handles include a generation, so stale
 //! large allocation handles are invalid after a record is reused.
 
 use crate::ngx_palloc::{NgxSmallAllocation, NgxSmallPool, NgxSmallPoolError};
+use std::alloc::{Layout, alloc, dealloc};
+use std::ptr::NonNull;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NgxPoolAllocation {
@@ -37,8 +41,61 @@ pub enum NgxFreeResult {
     Declined,
 }
 
+/// The `Layout` used to allocate is retained unmodified for deallocation.
+/// `ptr` points to at least one allocated byte, even for an empty slice.
+struct AlignedMemory {
+    ptr: NonNull<u8>,
+    layout: Layout,
+    len: usize,
+}
+
+impl AlignedMemory {
+    fn new(len: usize, alignment: usize) -> Result<Self, NgxAlignError> {
+        if alignment < core::mem::size_of::<usize>() || !alignment.is_power_of_two() {
+            return Err(NgxAlignError::InvalidAlignment);
+        }
+        // Rust's alloc/dealloc require positive layout sizes; the C call
+        // `posix_memalign(align, 0)` may still return a non-null pointer.
+        let layout = Layout::from_size_align(len.max(1), alignment)
+            .map_err(|_| NgxAlignError::InvalidLayout)?;
+        // SAFETY: layout is valid and strictly nonempty.  Initialize all
+        // bytes before ever returning a safe slice; unlike C malloc, Rust
+        // references may not expose uninitialized bytes.
+        let raw = unsafe { alloc(layout) };
+        let ptr = NonNull::new(raw).ok_or(NgxAlignError::OutOfMemory)?;
+        unsafe { core::ptr::write_bytes(ptr.as_ptr(), 0, layout.size()) };
+        Ok(Self { ptr, layout, len })
+    }
+    fn as_slice(&self) -> &[u8] {
+        // SAFETY: the allocation remains live for &self, was fully initialized,
+        // and len <= layout.size().
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        // SAFETY: &mut self exclusively borrows the live allocation. Every
+        // byte of the region was initialized when constructed.
+        unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
+    }
+}
+impl Drop for AlignedMemory {
+    fn drop(&mut self) {
+        // SAFETY: this is the original pointer/layout pair returned by alloc;
+        // the owning value is dropped once and no references outlive &mut pool.
+        unsafe { dealloc(self.ptr.as_ptr(), self.layout) };
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NgxAlignError {
+    InvalidAlignment,
+    InvalidLayout,
+    OutOfMemory,
+    Metadata(NgxSmallPoolError),
+}
+
 struct LargeRecord {
     bytes: Option<Box<[u8]>>,
+    aligned: Option<AlignedMemory>,
     generation: usize,
 }
 
@@ -67,7 +124,9 @@ impl NgxPool {
         self.small.block_states()
     }
     pub fn large_states(&self) -> impl Iterator<Item = bool> + '_ {
-        self.large.iter().map(|r| r.bytes.is_some())
+        self.large
+            .iter()
+            .map(|r| r.bytes.is_some() || r.aligned.is_some())
     }
 
     pub fn palloc(&mut self, size: usize) -> Result<NgxPoolAllocation, NgxSmallPoolError> {
@@ -78,6 +137,32 @@ impl NgxPool {
     }
     pub fn pcalloc(&mut self, size: usize) -> Result<NgxPoolAllocation, NgxSmallPoolError> {
         self.allocate(size, false, true)
+    }
+
+    /// Unlike ordinary `ngx_palloc_large`, the C `ngx_pmemalign` ALWAYS
+    /// allocates a fresh ngx_pool_large_t record at the head of its list.
+    /// Returns a handle to actually aligned memory, not a synthetic offset.
+    /// Invalid POSIX alignment returns an error without changing pool state.
+    pub fn pmemalign(
+        &mut self,
+        size: usize,
+        alignment: usize,
+    ) -> Result<NgxPoolAllocation, NgxAlignError> {
+        let aligned = AlignedMemory::new(size, alignment)?;
+        // Allocate record after backing bytes (matches C error ordering).
+        // If this fails, Rust drops the aligned buffer before returning.
+        self.small.palloc(16).map_err(NgxAlignError::Metadata)?;
+        let slot = self.large.len();
+        self.large.push(LargeRecord {
+            bytes: None,
+            aligned: Some(aligned),
+            generation: 1,
+        });
+        Ok(NgxPoolAllocation::Large {
+            slot,
+            generation: 1,
+            len: size,
+        })
     }
 
     fn allocate(
@@ -99,11 +184,9 @@ impl NgxPool {
                 .map_err(|_| NgxSmallPoolError::OutOfMemory)?;
             buffer.resize(size, 0);
             let bytes = buffer.into_boxed_slice();
-            let slot = if let Some(index) = (0..self.large.len())
-                .rev()
-                .take(5)
-                .find(|&index| self.large[index].bytes.is_none())
-            {
+            let slot = if let Some(index) = (0..self.large.len()).rev().take(5).find(|&index| {
+                self.large[index].bytes.is_none() && self.large[index].aligned.is_none()
+            }) {
                 self.large[index].generation = self.large[index].generation.wrapping_add(1);
                 self.large[index].bytes = Some(bytes);
                 index
@@ -114,6 +197,7 @@ impl NgxPool {
                 let index = self.large.len();
                 self.large.push(LargeRecord {
                     bytes: Some(bytes),
+                    aligned: None,
                     generation: 1,
                 });
                 index
@@ -142,10 +226,11 @@ impl NgxPool {
         let Some(record) = self.large.get_mut(slot) else {
             return NgxFreeResult::Declined;
         };
-        if record.generation != generation || record.bytes.is_none() {
+        if record.generation != generation || (record.bytes.is_none() && record.aligned.is_none()) {
             return NgxFreeResult::Declined;
         }
         record.bytes = None;
+        record.aligned = None;
         NgxFreeResult::Freed
     }
 
@@ -161,7 +246,11 @@ impl NgxPool {
                 if record.generation != generation {
                     return None;
                 }
-                let b = record.bytes.as_deref()?;
+                let b = if let Some(ref bytes) = record.bytes {
+                    bytes.as_ref()
+                } else {
+                    record.aligned.as_ref()?.as_slice()
+                };
                 b.get(..len)
             }
         }
@@ -178,7 +267,12 @@ impl NgxPool {
                 if record.generation != generation {
                     return None;
                 }
-                record.bytes.as_deref_mut()?.get_mut(..len)
+                let b = if let Some(ref mut bytes) = record.bytes {
+                    bytes.as_mut()
+                } else {
+                    record.aligned.as_mut()?.as_mut_slice()
+                };
+                b.get_mut(..len)
             }
         }
     }
@@ -284,5 +378,145 @@ mod tests {
         assert_eq!(pool.pfree(a), NgxFreeResult::Declined);
         assert_eq!(pool.pfree(b), NgxFreeResult::Freed);
         assert_eq!(pool.pfree(b), NgxFreeResult::Declined);
+    }
+
+    #[test]
+    fn matches_unmodified_c_pmemalign_and_mixed_record_traces() {
+        let rows = include_str!("../tests/fixtures/palloc_memalign.tsv");
+        assert_eq!(rows.lines().count(), 8192);
+        for (case, row) in rows.lines().enumerate() {
+            let f: Vec<_> = row.split('\t').collect();
+            assert_eq!(f.len(), 8, "fixture columns {case}");
+            let size: usize = f[0].parse().unwrap();
+            let mut pool = NgxPool::new(size).unwrap();
+            let mut refs: Vec<Option<NgxPoolAllocation>> = Vec::new();
+            let mut outputs = Vec::new();
+            for op in f[1].split(',') {
+                let parts: Vec<_> = op.split(':').collect();
+                let mode = parts[0];
+                let n: usize = parts.last().unwrap().parse().unwrap();
+                let output = match mode {
+                    "A" | "N" | "C" | "M" => {
+                        let aligned = mode == "M";
+                        let alignment = if aligned {
+                            parts[1].parse().unwrap()
+                        } else {
+                            0
+                        };
+                        let result = match mode {
+                            "A" => pool.palloc(n).ok(),
+                            "N" => pool.pnalloc(n).ok(),
+                            "C" => pool.pcalloc(n).ok(),
+                            _ => {
+                                let v = pool.pmemalign(n, alignment);
+                                if alignment < core::mem::size_of::<usize>()
+                                    || !alignment.is_power_of_two()
+                                {
+                                    assert!(matches!(v, Err(NgxAlignError::InvalidAlignment)));
+                                }
+                                v.ok()
+                            }
+                        };
+                        refs.push(result);
+                        if let Some(id) = result {
+                            let b = pool.bytes_mut(id).unwrap();
+                            assert_eq!(b.len(), n, "byte length {case}");
+                            if aligned {
+                                assert_eq!(
+                                    (b.as_ptr() as usize) % alignment,
+                                    0,
+                                    "physical align {case}"
+                                );
+                            }
+                            if mode == "C" {
+                                assert!(b.iter().all(|&v| v == 0), "calloc zeros {case}");
+                            }
+                            b.fill(0x39);
+                            match id {
+                                NgxPoolAllocation::Small(v) => {
+                                    format!("S{}:{}", v.block(), v.offset())
+                                }
+                                NgxPoolAllocation::Large { slot, .. } => {
+                                    if aligned {
+                                        format!("L{slot}@0")
+                                    } else {
+                                        format!("L{slot}")
+                                    }
+                                }
+                            }
+                        } else {
+                            assert!(aligned, "unexpected allocation failure {case}");
+                            "ERR".to_owned()
+                        }
+                    }
+                    "F" => {
+                        let target = refs[n].expect("free must refer to live allocation");
+                        refs.push(None);
+                        match pool.pfree(target) {
+                            NgxFreeResult::Freed => "OK".to_owned(),
+                            NgxFreeResult::Declined => "DECLINED".to_owned(),
+                        }
+                    }
+                    _ => panic!("bad operation {case}"),
+                };
+                outputs.push(output);
+            }
+            assert_eq!(pool.max_small(), f[2].parse().unwrap(), "max {case}");
+            assert_eq!(pool.block_count(), f[3].parse().unwrap(), "blocks {case}");
+            assert_eq!(
+                pool.current_block(),
+                f[4].parse().unwrap(),
+                "current {case}"
+            );
+            assert_eq!(outputs.join(","), f[5], "operation trace {case}");
+            let states = pool
+                .block_states()
+                .map(|(last, failed)| format!("{last}:{failed}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(states, f[6], "small-block states {case}");
+            let active = pool
+                .large_states()
+                .map(|live| if live { '1' } else { '0' })
+                .collect::<String>();
+            assert_eq!(
+                if active.is_empty() { "-" } else { &active },
+                f[7],
+                "large records {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn aligned_allocation_uses_new_record_not_recycled_record() {
+        let mut pool = NgxPool::new(128).unwrap();
+        let a = pool.palloc(1024).unwrap();
+        assert_eq!(a.large_slot(), Some(0));
+        assert_eq!(pool.pfree(a), NgxFreeResult::Freed);
+        let b = pool.pmemalign(0, 4096).unwrap();
+        assert_eq!(b.large_slot(), Some(1));
+        assert_eq!(pool.bytes(b).unwrap().as_ptr() as usize % 4096, 0);
+        let c = pool.palloc(1024).unwrap();
+        assert_eq!(c.large_slot(), Some(0));
+        assert_eq!(pool.pfree(b), NgxFreeResult::Freed);
+        assert!(pool.bytes(b).is_none());
+        assert_eq!(pool.pfree(a), NgxFreeResult::Declined);
+    }
+
+    #[test]
+    fn invalid_alignment_does_not_modify_pool() {
+        let mut pool = NgxPool::new(128).unwrap();
+        let before = pool.block_states().collect::<Vec<_>>();
+        for alignment in [0, 1, 4, 24, 31] {
+            assert!(matches!(
+                pool.pmemalign(32, alignment),
+                Err(NgxAlignError::InvalidAlignment)
+            ));
+        }
+        assert_eq!(pool.block_states().collect::<Vec<_>>(), before);
+        assert_eq!(pool.large_states().count(), 0);
+        let v = pool.pmemalign(15, 64).unwrap();
+        assert_eq!(pool.bytes(v).unwrap().as_ptr() as usize % 64, 0);
+        assert_eq!(pool.pfree(v), NgxFreeResult::Freed);
     }
 }

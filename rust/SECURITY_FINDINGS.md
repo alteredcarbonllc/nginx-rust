@@ -474,6 +474,28 @@ original C implementation unless the row says otherwise.
 - **Action:** Port reset/destroy and cleanup, target-aligned allocations,
   injected failures and real ownership integration before claiming parity.
 
+### NRS-034 — Pool aligned allocation requires real pointer alignment
+
+- **Location:** `src/core/ngx_palloc.c`, `ngx_pmemalign()` and the
+  platform-specific `ngx_memalign()` allocator.
+- **Evidence:** The original C allocator uses `ngx_memalign(alignment, size)`,
+  then adds a **new** `ngx_pool_large_t` record allocated in the small pool.
+  POSIX alignment must be a power of two and a multiple of pointer size.
+  A mere aligned byte offset inside an ordinarily allocated Rust buffer
+  does not guarantee the requested physical pointer alignment.
+- **Rust port:** `ngx_palloc_large.rs` adds an owned `AlignedMemory` backed
+  by `std::alloc` with paired `Layout`/`dealloc`, and checks actual pointer
+  alignment against original C fixtures for 8,192 valid/invalid mixed traces.
+  The unsafe blocks are scoped to allocation, initialization, slice exposure
+  and deallocation; no raw pointers escape the safe pool API. The adapter
+  preserves fresh-record insertion rather than attempting record reuse.
+- **Status:** Compatibility/platform lifecycle review, **not a demonstrated
+  exploitable vulnerability**. Physical small-block ABI, failure injection,
+  and alternate OS/allocator behavior are still unverified.
+- **Action:** Validate on target platforms with sanitizers, implement injected
+  failure paths and pool lifecycle, and check FFI/caller contracts before
+  declaring the pool allocator a drop-in replacement.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

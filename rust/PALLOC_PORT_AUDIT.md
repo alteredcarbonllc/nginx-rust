@@ -79,3 +79,22 @@ handle large allocation and cleanup/lifecycle as separate phases.
 - Not yet covered: `ngx_pmemalign`, reset/destroy, cleanup callbacks,
   `NGX_DEBUG_PALLOC`, injected allocation failures, physical pointer alignment
   and integration with pool-borrowed `ngx_pstrdup`.
+
+## Aligned physical memory allocation (differential tests passed; integration pending)
+
+- `ngx_pmemalign` is extracted as the ninth original NGINX C definition in
+  this differential reference harness. 8,192 mixed ordinary/aligned/free
+  traces check pool metadata, error returns and actual POSIX pointer alignment.
+- Unlike `ngx_palloc_large`, the original C aligned allocator **always**
+  allocates a new `ngx_pool_large_t` entry; a free record is not reused by
+  `ngx_pmemalign`. Subsequent ordinary large allocations may reuse freed
+  records within their bounded five-entry search.
+- Rust uses `std::alloc` with a positive-size `Layout` even for a requested
+  zero-length allocation, aligns the real pointer and retains the exact
+  layout for `dealloc`. All bytes are initialized before safe slice access.
+- Invalid POSIX alignments (< pointer width, non-power-of-two) are rejected
+  without modifying pool state. This is a behavioral model of the
+  `NGX_HAVE_POSIX_MEMALIGN` branch on Linux x86_64.
+- Physical alignment of the original *small* `Box<[u8]>` blocks, 32-bit
+  platforms, OOM fault injection, cross-allocator pointer ABI, reset/destroy
+  and cleanup remain separate integration work. The core count stays 4/43.
