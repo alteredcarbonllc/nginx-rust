@@ -555,6 +555,24 @@ original C implementation unless the row says otherwise.
   pointers, concurrency and platform restrictions; identity is not an
   authorization primitive. Run the full C differential and Clippy gates.
 
+### NRS-038 — Small-pool backing alignment and byte-view soundness
+
+- **Location:** Rust `ngx_palloc.rs`; original C `ngx_create_pool`,
+  `ngx_palloc_block` and aligned `ngx_palloc_small`.
+- **Evidence:** `Box<[u8]>` guarantees alignment one by type; incidental
+  allocator alignment is not a portable contract. Original NGINX pool blocks
+  require 16-byte start alignment on the pinned Linux x86_64 target.
+- **Rust port:** Replaces byte-owned small blocks with `Box<[u128]>` and
+  requires `align_of::<u128>() >= 16` at compile time. Two narrowly scoped
+  unsafe slice conversions expose initialized bytes within the original
+  logical length, excluding rounded allocation padding. Tests exercise real
+  addresses across growth and reset, including aligned request pointers.
+- **Status:** Address alignment corrected for the pinned target; complete C
+  layout, FFI, sanitizers and OOM injection remain unverified. This is an
+  integration/compatibility finding, not a confirmed exploitable issue.
+- **Action:** Keep this target constraint explicit; audit pointer ownership,
+  exact C structure layout and API compatibility before any raw-pointer bridge.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

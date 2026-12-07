@@ -1,13 +1,13 @@
 //! Small-block allocation *layout* adapter for NGINX `ngx_palloc.c`.
 //!
-//! The original C stores blocks in 16-byte-aligned native allocations,
-//! holding raw pointers into them. This safe Rust adapter retains byte buffers
-//! and describes allocations as (block index, byte offset, length) handles.
-//! The offsets follow the original C ABI on the fixture's Linux x86_64 build;
-//! the *physical pointers* of `Box<[u8]>` are NOT guaranteed 16-byte aligned.
-//! This is not a drop-in raw-pointer/ABI replacement. In particular, the
-//! large-allocation path and debug PALLOC are pending; reset is modeled without cleanup.
+//! The original C stores blocks in 16-byte-aligned native allocations.
+//! This safe Rust adapter now uses 16-byte-aligned owned small-block storage
+//! and describes allocations as (pool identity, block index, offset, length)
+//! handles. The offsets match the pinned Linux x86_64 C reference.
+//! This is not a raw-pointer/C ABI replacement: native pool headers and
+//! C pointer aliasing are still represented by Rust-owned storage and handles.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // An identifier is unique for each live pool instance, including pools with
@@ -25,6 +25,10 @@ const FOLLOWING_HEADER: usize = 32; // sizeof(ngx_pool_data_t)
 const MIN_POOL_SIZE: usize = 112; // aligned(80 + 2*16, 16)
 const SMALL_MAX: usize = 4095; // ngx_pagesize - 1 on reference target
 const WORD_ALIGN: usize = 8; // sizeof(uintptr_t) on reference target
+const POOL_ALIGNMENT: usize = 16; // NGX_POOL_ALIGNMENT on reference target
+// A boxed u128 slice has the required minimum alignment on the pinned target.
+// Fail at compile time instead of silently weakening the guarantee elsewhere.
+const _: () = assert!(core::mem::align_of::<u128>() >= POOL_ALIGNMENT);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NgxSmallPoolError {
@@ -58,21 +62,58 @@ impl NgxSmallAllocation {
     }
 }
 
+/// Backing allocation is aligned to at least 16 bytes on the pinned target.
+/// Only `len` bytes are exposed; the rounded-up u128 padding is inaccessible.
+/// The owning Box frees storage without a manual allocator or unsafe Drop.
+struct AlignedBlockStorage {
+    words: Box<[u128]>,
+    len: usize,
+}
+
+impl AlignedBlockStorage {
+    fn new(len: usize) -> Result<Self, NgxSmallPoolError> {
+        let count = len.div_ceil(POOL_ALIGNMENT);
+        let mut words = Vec::new();
+        words
+            .try_reserve_exact(count)
+            .map_err(|_| NgxSmallPoolError::OutOfMemory)?;
+        words.resize(count, 0_u128);
+        Ok(Self {
+            words: words.into_boxed_slice(),
+            len,
+        })
+    }
+}
+
+impl Deref for AlignedBlockStorage {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: u128 backing memory has at least the target 16-byte alignment,
+        // every word is initialized, and len <= words.len() * 16. The Box owns
+        // the region for this borrow. u8 has alignment one.
+        unsafe { core::slice::from_raw_parts(self.words.as_ptr().cast::<u8>(), self.len) }
+    }
+}
+
+impl DerefMut for AlignedBlockStorage {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        // SAFETY: &mut self is an exclusive borrow of initialized, owned words;
+        // the exposed length excludes all rounding padding.
+        unsafe { core::slice::from_raw_parts_mut(self.words.as_mut_ptr().cast::<u8>(), self.len) }
+    }
+}
+
 struct Block {
-    storage: Box<[u8]>,
+    storage: AlignedBlockStorage,
     last: usize,
     failed: usize,
 }
 
 impl Block {
     fn new(size: usize, last: usize) -> Result<Self, NgxSmallPoolError> {
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(size)
-            .map_err(|_| NgxSmallPoolError::OutOfMemory)?;
-        bytes.resize(size, 0);
         Ok(Self {
-            storage: bytes.into_boxed_slice(),
+            storage: AlignedBlockStorage::new(size)?,
             last,
             failed: 0,
         })
@@ -83,8 +124,8 @@ impl Block {
 ///
 /// Allocation handles remain meaningful while this pool exists. Access to
 /// their bytes requires borrowing the pool; a caller cannot retain a mutable
-/// allocation slice while allocating new blocks. Reset/destroy are not yet
-/// exposed. Thus aliases and pointer lifetimes are safer but not C-ABI equal.
+/// allocation slice while allocating new blocks. Reset revokes old handles;
+/// destroy drops owned storage. These rules are safer but not C-ABI equal.
 pub struct NgxSmallPool {
     pool_id: u64,
     pool_size: usize,
@@ -328,5 +369,64 @@ mod tests {
         assert_ne!(after_a, after_b);
         assert!(b.bytes(after_a).is_none());
         assert!(a.bytes(after_b).is_none());
+    }
+
+    #[test]
+    fn every_small_block_is_physically_aligned_before_and_after_reset() {
+        for size in [112, 128, 129, 256, 1024, 4096] {
+            let mut pool = NgxSmallPool::new(size).unwrap();
+            let initial_address = pool.blocks[0].storage.as_ptr() as usize;
+            assert_eq!(initial_address % POOL_ALIGNMENT, 0, "first block {size}");
+
+            // Exercise both allocation paths, including secondary blocks.
+            for index in 0..(size / 8 + 20) {
+                let aligned = index % 3 != 0;
+                let id = if aligned {
+                    pool.palloc(16).unwrap()
+                } else {
+                    pool.pnalloc(1).unwrap()
+                };
+                let bytes = pool.bytes(id).unwrap();
+                if aligned {
+                    assert_eq!(
+                        bytes.as_ptr() as usize % WORD_ALIGN,
+                        0,
+                        "request {index} size {size}"
+                    );
+                }
+                pool.bytes_mut(id).unwrap().fill((index % 251) as u8);
+            }
+            assert!(pool.block_count() > 1, "secondary blocks size {size}");
+            for block in &pool.blocks {
+                assert_eq!(
+                    block.storage.as_ptr() as usize % POOL_ALIGNMENT,
+                    0,
+                    "block size {size}"
+                );
+                assert_eq!(block.storage.len(), size, "logical backing length {size}");
+            }
+            assert_eq!(pool.blocks[0].storage.as_ptr() as usize, initial_address);
+
+            pool.reset();
+            assert_eq!(pool.blocks[0].storage.as_ptr() as usize, initial_address);
+            for block in &pool.blocks {
+                assert_eq!(block.storage.as_ptr() as usize % POOL_ALIGNMENT, 0);
+            }
+            let after = pool.palloc(16).unwrap();
+            assert_eq!(pool.bytes(after).unwrap().as_ptr() as usize % WORD_ALIGN, 0);
+        }
+    }
+
+    #[test]
+    fn aligned_block_storage_exposes_no_rounded_padding() {
+        for len in [112, 113, 127, 129, 255, 4097] {
+            let mut storage = AlignedBlockStorage::new(len).unwrap();
+            assert_eq!(storage.len(), len);
+            assert_eq!(storage.as_ptr() as usize % POOL_ALIGNMENT, 0);
+            assert!(storage.words.len() * POOL_ALIGNMENT >= len);
+            assert!(storage.words.len() * POOL_ALIGNMENT - len < POOL_ALIGNMENT);
+            storage.fill(0xa5);
+            assert!(storage.iter().all(|&b| b == 0xa5));
+        }
     }
 }

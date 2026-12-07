@@ -113,3 +113,13 @@ Function-level coverage for `ngx_string.c`: [`STRING_PORT_AUDIT.md`](STRING_PORT
 `ngx_parse.c` includes 64-bit Linux-specific reference limits for this stage.
 Its `ngx_atosz` and `ngx_atoof` C implementations are extracted unchanged
 from the pinned `src/core/ngx_string.c` for the reference harness.
+
+## Physical small-block alignment (integration checkpoint)
+
+- The Rust small-block backing uses owned 16-byte-aligned u128 storage,
+  verified at compile time on the pinned target and by physical-pointer
+  tests. Original C allocator layout/operation fixture data is unchanged.
+- This is **not** C pointer ABI compatibility: the C pool headers are still
+  modeled as byte offsets, and `ngx_palloc.c` remains Partial (4/43 complete).
+- Cross-pool handle ownership is checked separately; cleanup callbacks,
+  OOM/failure branches and full native ABI integration remain pending.

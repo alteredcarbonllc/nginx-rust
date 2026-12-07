@@ -161,3 +161,22 @@ handle large allocation and cleanup/lifecycle as separate phases.
 - All prior C differential fixture expectations remain unchanged. FFI, physical
   small-block alignment, real file operations, injected OOM and platform modes
   are outstanding; do not mark `ngx_palloc.c` Complete.
+
+## Physical small-block alignment (Rust owned backing; ABI still partial)
+
+- `NgxSmallPool` owns `AlignedBlockStorage` backed by `Box<[u128]>`.
+  A compile-time assertion requires `align_of::<u128>() >= 16` on the
+  pinned Linux x86_64 target. The allocator reserves rounded-up u128 words,
+  but exposes **exactly** the requested pool-byte extent, never padding.
+- The initial block and every secondary block now have a physically aligned
+  starting address; `ngx_palloc`'s aligned small handles point at addresses
+  divisible by the pinned `NGX_ALIGNMENT` of 8. `ngx_pnalloc` remains
+  intentionally unaligned after arbitrary preceding allocations.
+- New tests check base addresses across growth, secondary blocks, reset,
+  logical lengths, and initialized byte access; existing C differential
+  offset fixtures remain byte-for-byte unchanged.
+- Conversion of owned initialized u128 words to borrowed u8 slices uses two
+  documented `unsafe` blocks, without manual allocation or deallocation.
+  This does **not** model the in-memory C `ngx_pool_t`/`ngx_pool_data_t`
+  fields or constitute a raw-pointer/FFI ABI replacement; fault injection,
+  platform branches, cleanup OS integration and consumer integration remain.
