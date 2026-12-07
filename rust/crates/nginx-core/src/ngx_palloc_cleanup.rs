@@ -13,7 +13,10 @@ use crate::ngx_palloc::NgxSmallPoolError;
 use crate::ngx_palloc_large::{NgxPool, NgxPoolAllocation, NgxPoolDestroyStats};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NgxCleanupId(usize);
+pub struct NgxCleanupId {
+    pool_id: u64,
+    index: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NgxCleanupHandler {
@@ -103,7 +106,10 @@ impl NgxCleanupPool {
         } else {
             Some(self.pool.palloc(size)?)
         };
-        let id = NgxCleanupId(self.cleanup.len());
+        let id = NgxCleanupId {
+            pool_id: self.pool.pool_id(),
+            index: self.cleanup.len(),
+        };
         self.cleanup.push(CleanupRecord {
             node,
             data,
@@ -112,16 +118,25 @@ impl NgxCleanupPool {
         Ok(id)
     }
     pub fn node_allocation(&self, id: NgxCleanupId) -> Option<NgxPoolAllocation> {
-        self.cleanup.get(id.0).map(|c| c.node)
+        if id.pool_id != self.pool.pool_id() {
+            return None;
+        }
+        self.cleanup.get(id.index).map(|c| c.node)
     }
     pub fn data_allocation(&self, id: NgxCleanupId) -> Option<NgxPoolAllocation> {
-        self.cleanup.get(id.0).and_then(|c| c.data)
+        if id.pool_id != self.pool.pool_id() {
+            return None;
+        }
+        self.cleanup.get(id.index).and_then(|c| c.data)
     }
 
     /// Typed handler selection stands in for assigning a C function pointer.
     /// A marker must have at least four bytes of its own allocated data.
     pub fn set_handler(&mut self, id: NgxCleanupId, handler: NgxCleanupHandler) -> bool {
-        let Some(record) = self.cleanup.get(id.0) else {
+        if id.pool_id != self.pool.pool_id() {
+            return false;
+        }
+        let Some(record) = self.cleanup.get(id.index) else {
             return false;
         };
         if let NgxCleanupHandler::Marker(value) = handler {
@@ -136,7 +151,7 @@ impl NgxCleanupPool {
             }
             region[..4].copy_from_slice(&value.to_ne_bytes());
         }
-        self.cleanup[id.0].handler = handler;
+        self.cleanup[id.index].handler = handler;
         true
     }
 
@@ -362,5 +377,20 @@ mod tests {
         assert_eq!(p.try_reset(), Err(NgxCleanupResetError::RegisteredCleanup));
         assert!(!p.set_handler(id, NgxCleanupHandler::Marker(1)));
         assert!(p.set_handler(id, NgxCleanupHandler::None));
+    }
+
+    #[test]
+    fn foreign_cleanup_registration_id_cannot_mutate_other_pool() {
+        let mut a = NgxCleanupPool::new(128).unwrap();
+        let mut b = NgxCleanupPool::new(128).unwrap();
+        let first = a.cleanup_add(24).unwrap();
+        let second = b.cleanup_add(24).unwrap();
+        assert_ne!(first, second);
+        assert!(b.node_allocation(first).is_none());
+        assert!(b.data_allocation(first).is_none());
+        assert!(!b.set_handler(first, NgxCleanupHandler::Marker(99)));
+        assert!(b.set_handler(second, NgxCleanupHandler::Marker(7)));
+        let result = b.destroy();
+        assert_eq!(result.events, vec![NgxCleanupEvent::Marker(7)]);
     }
 }

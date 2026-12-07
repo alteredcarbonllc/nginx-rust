@@ -8,6 +8,18 @@
 //! This is not a drop-in raw-pointer/ABI replacement. In particular, the
 //! large-allocation path and debug PALLOC are pending; reset is modeled without cleanup.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+// An identifier is unique for each live pool instance, including pools with
+// identical size, layout and reset epoch. Exhaustion panics rather than reuse.
+static NEXT_POOL_ID: AtomicU64 = AtomicU64::new(1);
+
+fn fresh_pool_id() -> u64 {
+    NEXT_POOL_ID
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .expect("pool identity space exhausted")
+}
+
 const FIRST_HEADER: usize = 80; // sizeof(ngx_pool_t) on pinned x86_64 ABI
 const FOLLOWING_HEADER: usize = 32; // sizeof(ngx_pool_data_t)
 const MIN_POOL_SIZE: usize = 112; // aligned(80 + 2*16, 16)
@@ -24,6 +36,7 @@ pub enum NgxSmallPoolError {
 /// Stable, non-pointer identity for a single small-pool allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NgxSmallAllocation {
+    pool_id: u64,
     block: usize,
     offset: usize,
     len: usize,
@@ -73,6 +86,7 @@ impl Block {
 /// allocation slice while allocating new blocks. Reset/destroy are not yet
 /// exposed. Thus aliases and pointer lifetimes are safer but not C-ABI equal.
 pub struct NgxSmallPool {
+    pool_id: u64,
     pool_size: usize,
     max: usize,
     current: usize,
@@ -88,6 +102,7 @@ impl NgxSmallPool {
         }
         let first = Block::new(pool_size, FIRST_HEADER)?;
         Ok(Self {
+            pool_id: fresh_pool_id(),
             pool_size,
             max: (pool_size - FIRST_HEADER).min(SMALL_MAX),
             current: 0,
@@ -96,6 +111,9 @@ impl NgxSmallPool {
         })
     }
 
+    pub(crate) fn pool_id(&self) -> u64 {
+        self.pool_id
+    }
     pub fn max_small(&self) -> usize {
         self.max
     }
@@ -138,6 +156,7 @@ impl NgxSmallPool {
             if offset <= self.pool_size && size <= self.pool_size - offset {
                 block.last = offset + size;
                 return Ok(NgxSmallAllocation {
+                    pool_id: self.pool_id,
                     block: index,
                     offset,
                     len: size,
@@ -160,6 +179,7 @@ impl NgxSmallPool {
         let index = self.blocks.len();
         self.blocks.push(block);
         Ok(NgxSmallAllocation {
+            pool_id: self.pool_id,
             block: index,
             offset: FOLLOWING_HEADER,
             len: size,
@@ -183,7 +203,7 @@ impl NgxSmallPool {
     /// construction (unlike NGINX's uninitialized pool memory); the tests
     /// compare layout, not the uninitialized byte contents of the C original.
     pub fn bytes(&self, id: NgxSmallAllocation) -> Option<&[u8]> {
-        if id.epoch != self.epoch {
+        if id.pool_id != self.pool_id || id.epoch != self.epoch {
             return None;
         }
         self.blocks
@@ -192,7 +212,7 @@ impl NgxSmallPool {
             .get(id.offset..id.offset.checked_add(id.len)?)
     }
     pub fn bytes_mut(&mut self, id: NgxSmallAllocation) -> Option<&mut [u8]> {
-        if id.epoch != self.epoch {
+        if id.pool_id != self.pool_id || id.epoch != self.epoch {
             return None;
         }
         self.blocks
@@ -281,5 +301,32 @@ mod tests {
         assert_eq!(z.offset(), 88);
         assert!(pool.bytes(z).unwrap().is_empty());
         assert_eq!(pool.block_states().next(), Some((88, 0)));
+    }
+
+    #[test]
+    fn foreign_small_handle_cannot_access_another_pool_at_identical_offset() {
+        let mut a = NgxSmallPool::new(128).unwrap();
+        let mut b = NgxSmallPool::new(128).unwrap();
+        let first = a.palloc(16).unwrap();
+        let second = b.palloc(16).unwrap();
+        assert_eq!(
+            (first.block(), first.offset()),
+            (second.block(), second.offset())
+        );
+        assert_ne!(first, second);
+        b.bytes_mut(second).unwrap().fill(0x5a);
+        assert!(b.bytes(first).is_none());
+        assert!(b.bytes_mut(first).is_none());
+        assert_eq!(b.bytes(second).unwrap(), &[0x5a; 16]);
+
+        // Even when both pools have identical reset epochs and allocation
+        // offsets, identities are still distinct.
+        a.reset();
+        b.reset();
+        let after_a = a.palloc(16).unwrap();
+        let after_b = b.palloc(16).unwrap();
+        assert_ne!(after_a, after_b);
+        assert!(b.bytes(after_a).is_none());
+        assert!(a.bytes(after_b).is_none());
     }
 }

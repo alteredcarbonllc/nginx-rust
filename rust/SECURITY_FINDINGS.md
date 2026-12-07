@@ -536,6 +536,25 @@ original C implementation unless the row says otherwise.
   callback APIs with exact-once semantics, inject OS/OOM failures, and run
   sanitizer and integration tests before claiming a drop-in port.
 
+### NRS-037 — Cross-pool typed handle collision in Rust allocation adapters
+
+- **Location:** Rust `ngx_palloc.rs`, `ngx_palloc_large.rs` and
+  `ngx_palloc_cleanup.rs` (safe handle APIs, not original C code).
+- **Evidence:** Before this patch, separately created pools both began at
+  small epoch 1 and large generation 1. Identical slot/offset/length fields
+  allowed a valid handle issued by pool A to access or free B's memory when
+  applied to B. Cleanup identifiers stored only a record index.
+- **Rust port:** A never-reused process-local atomic pool identity is included
+  in all three handle classes, verified before exposing mutable bytes,
+  freeing large buffers or changing cleanup handlers. Unit tests exercise
+  small, large, aligned and cleanup cross-pool collisions.
+- **Status:** Confirmed logical isolation defect in the earlier Rust adapter,
+  addressed in the safe typed-handle API here. No evidence of an exploitable
+  issue in original NGINX C is claimed.
+- **Action:** Continue checking forged public enum variants, external FFI
+  pointers, concurrency and platform restrictions; identity is not an
+  authorization primitive. Run the full C differential and Clippy gates.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

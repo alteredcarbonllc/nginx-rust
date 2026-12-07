@@ -144,3 +144,20 @@ handle large allocation and cleanup/lifecycle as separate phases.
   integration; arbitrary callbacks and C ABI; injected OOM, cross-pool identity,
   allocator failure/side-effect semantics, platform/debug variants and complete
   integration review. Keep `ngx_palloc.c` Partial and the core count at 4/43.
+
+## Cross-pool handle identity (safe Rust adapter)
+
+- The previous Rust handles were ambiguous between independently created pools:
+  the first small allocation used the same block/offset/epoch, the first large
+  allocation used the same slot/generation, and cleanup IDs were indices only.
+  A foreign handle could address or release another pool's live allocation.
+- Each `NgxSmallPool` now receives a process-local monotonically increasing
+  `u64` identity, shared by its owning `NgxPool` and `NgxCleanupPool`. Small,
+  large, aligned and cleanup handles bind to that identity, with rejecting
+  access paths and regression tests for intentionally coincident layouts.
+- The atomic identity allocator refuses counter wrap rather than reissuing an
+  identity. This is typed Rust handle isolation, **not** C raw-pointer ABI
+  compatibility, an unforgeable security token or a multi-process identifier.
+- All prior C differential fixture expectations remain unchanged. FFI, physical
+  small-block alignment, real file operations, injected OOM and platform modes
+  are outstanding; do not mark `ngx_palloc.c` Complete.

@@ -20,6 +20,7 @@ use std::ptr::NonNull;
 pub enum NgxPoolAllocation {
     Small(NgxSmallAllocation),
     Large {
+        pool_id: u64,
         slot: usize,
         generation: usize,
         len: usize,
@@ -119,6 +120,9 @@ impl NgxPool {
             next_generation: 1,
         })
     }
+    pub(crate) fn pool_id(&self) -> u64 {
+        self.small.pool_id()
+    }
     fn fresh_generation(&mut self) -> usize {
         let current = self.next_generation;
         self.next_generation = current.checked_add(1).expect("large generation exhausted");
@@ -194,6 +198,7 @@ impl NgxPool {
             generation,
         });
         Ok(NgxPoolAllocation::Large {
+            pool_id: self.pool_id(),
             slot,
             generation,
             len: size,
@@ -239,6 +244,7 @@ impl NgxPool {
                 index
             };
             NgxPoolAllocation::Large {
+                pool_id: self.pool_id(),
                 slot,
                 generation: self.large[slot].generation,
                 len: size,
@@ -254,11 +260,17 @@ impl NgxPool {
 
     pub fn pfree(&mut self, allocation: NgxPoolAllocation) -> NgxFreeResult {
         let NgxPoolAllocation::Large {
-            slot, generation, ..
+            pool_id,
+            slot,
+            generation,
+            ..
         } = allocation
         else {
             return NgxFreeResult::Declined;
         };
+        if pool_id != self.pool_id() {
+            return NgxFreeResult::Declined;
+        }
         let Some(record) = self.large.get_mut(slot) else {
             return NgxFreeResult::Declined;
         };
@@ -274,10 +286,14 @@ impl NgxPool {
         match allocation {
             NgxPoolAllocation::Small(id) => self.small.bytes(id),
             NgxPoolAllocation::Large {
+                pool_id,
                 slot,
                 generation,
                 len,
             } => {
+                if pool_id != self.pool_id() {
+                    return None;
+                }
                 let record = self.large.get(slot)?;
                 if record.generation != generation {
                     return None;
@@ -295,10 +311,14 @@ impl NgxPool {
         match allocation {
             NgxPoolAllocation::Small(id) => self.small.bytes_mut(id),
             NgxPoolAllocation::Large {
+                pool_id,
                 slot,
                 generation,
                 len,
             } => {
+                if pool_id != self.pool_id() {
+                    return None;
+                }
                 let record = self.large.get_mut(slot)?;
                 if record.generation != generation {
                     return None;
@@ -554,5 +574,29 @@ mod tests {
         let v = pool.pmemalign(15, 64).unwrap();
         assert_eq!(pool.bytes(v).unwrap().as_ptr() as usize % 64, 0);
         assert_eq!(pool.pfree(v), NgxFreeResult::Freed);
+    }
+
+    #[test]
+    fn foreign_large_and_aligned_handles_cannot_read_modify_or_free() {
+        let mut a = NgxPool::new(128).unwrap();
+        let mut b = NgxPool::new(128).unwrap();
+        let first = a.palloc(2048).unwrap();
+        let second = b.palloc(2048).unwrap();
+        assert_eq!(first.large_slot(), second.large_slot());
+        assert_ne!(first, second);
+        b.bytes_mut(second).unwrap().fill(0x37);
+        assert!(b.bytes(first).is_none());
+        assert!(b.bytes_mut(first).is_none());
+        assert_eq!(b.pfree(first), NgxFreeResult::Declined);
+        assert_eq!(b.bytes(second).unwrap(), &[0x37; 2048]);
+        assert_eq!(b.pfree(second), NgxFreeResult::Freed);
+
+        let aligned_a = a.pmemalign(32, 64).unwrap();
+        let aligned_b = b.pmemalign(32, 64).unwrap();
+        assert_eq!(aligned_a.large_slot(), aligned_b.large_slot());
+        assert!(b.bytes(aligned_a).is_none());
+        assert_eq!(b.pfree(aligned_a), NgxFreeResult::Declined);
+        assert_eq!((b.bytes(aligned_b).unwrap().as_ptr() as usize) % 64, 0);
+        assert_eq!(b.pfree(aligned_b), NgxFreeResult::Freed);
     }
 }
