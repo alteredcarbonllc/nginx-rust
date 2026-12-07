@@ -75,7 +75,7 @@ pub fn ngx_parse_time(data: &[u8], is_sec: bool) -> Result<isize, ParseError> {
         p += 1;
 
         let (next_step, mut scale) = match b {
-            b'y' if step <= 0 => (1, YEAR),
+            b'y' if step == 0 => (1, YEAR),
             b'M' if step < 2 => (2, MONTH),
             b'w' if step < 3 => (3, WEEK),
             b'd' if step < 4 => (4, DAY),

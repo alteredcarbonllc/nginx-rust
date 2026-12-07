@@ -23,9 +23,9 @@ pub fn ngx_cpystrn(dst: &mut [u8], src: &[u8], n: usize) -> Option<usize> {
     if n == 0 {
         return Some(0);
     }
-    for index in 0..(n - 1) {
+    for (index, destination) in dst.iter_mut().enumerate().take(n - 1) {
         let byte = nul_at(src, index);
-        dst[index] = byte;
+        *destination = byte;
         if byte == 0 {
             return Some(index);
         }

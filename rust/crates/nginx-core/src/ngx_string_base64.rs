@@ -24,8 +24,8 @@ fn encode(data: &[u8], basis: &[u8; 64], padding: bool) -> Vec<u8> {
     let mut chunks = data.chunks_exact(3);
     for chunk in &mut chunks {
         output.push(basis[usize::from(chunk[0] >> 2)]);
-        output.push(basis[usize::from((chunk[0] & 3) << 4 | chunk[1] >> 4)]);
-        output.push(basis[usize::from((chunk[1] & 15) << 2 | chunk[2] >> 6)]);
+        output.push(basis[usize::from(((chunk[0] & 3) << 4) | (chunk[1] >> 4))]);
+        output.push(basis[usize::from(((chunk[1] & 15) << 2) | (chunk[2] >> 6))]);
         output.push(basis[usize::from(chunk[2] & 63)]);
     }
     match chunks.remainder() {
@@ -41,7 +41,7 @@ fn encode(data: &[u8], basis: &[u8; 64], padding: bool) -> Vec<u8> {
         [one, two] => {
             let (one, two) = (*one, *two);
             output.push(basis[usize::from(one >> 2)]);
-            output.push(basis[usize::from((one & 3) << 4 | two >> 4)]);
+            output.push(basis[usize::from(((one & 3) << 4) | (two >> 4))]);
             output.push(basis[usize::from((two & 15) << 2)]);
             if padding {
                 output.push(b'=');
@@ -86,16 +86,16 @@ fn decode(data: &[u8], url: bool) -> Result<Vec<u8>, Base64Error> {
     let mut output = Vec::new();
     let mut chunks = digits.chunks_exact(4);
     for c in &mut chunks {
-        output.push(c[0] << 2 | c[1] >> 4);
-        output.push(c[1] << 4 | c[2] >> 2);
-        output.push(c[2] << 6 | c[3]);
+        output.push((c[0] << 2) | (c[1] >> 4));
+        output.push((c[1] << 4) | (c[2] >> 2));
+        output.push((c[2] << 6) | c[3]);
     }
     match chunks.remainder() {
         [] => {}
-        [first, second] => output.push(*first << 2 | *second >> 4),
+        [first, second] => output.push((*first << 2) | (*second >> 4)),
         [first, second, third] => {
-            output.push(*first << 2 | *second >> 4);
-            output.push(*second << 4 | *third >> 2);
+            output.push((*first << 2) | (*second >> 4));
+            output.push((*second << 4) | (*third >> 2));
         }
         _ => return Err(Base64Error),
     }
@@ -118,7 +118,12 @@ mod tests {
         if bytes.is_empty() {
             return "-".to_string();
         }
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        use std::fmt::Write as _;
+        let mut output = String::with_capacity(bytes.len().saturating_mul(2));
+        for b in bytes {
+            write!(&mut output, "{b:02x}").expect("writing to String cannot fail");
+        }
+        output
     }
     fn from_hex(hex: &str) -> Vec<u8> {
         if hex == "-" {

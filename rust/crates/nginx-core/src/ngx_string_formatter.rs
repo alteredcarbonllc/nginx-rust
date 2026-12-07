@@ -294,14 +294,14 @@ mod tests {
         0.0, 1.0, 1.5, 2.125, 1.234375, 99.5, 15.0, -0.0, -1.25, -2.0, -0.125, 42.375, 0.999,
         99.999,
     ];
-    fn scenario<'a>(
+    fn scenario(
         kind: usize,
         a: u64,
         b: i64,
         f: f64,
-        data: &'a [u8],
+        data: &[u8],
         n: usize,
-    ) -> (&'static [u8], Vec<NgxFormatArg<'a>>) {
+    ) -> (&'static [u8], Vec<NgxFormatArg<'_>>) {
         use NgxFormatArg::{
             Bytes as B, Char as C, Float as F, Pointer as P, Signed as S, Unsigned as U,
             Variable as V,
