@@ -12,7 +12,7 @@
 //! separate integration work. Stable handles include a generation, so stale
 //! large allocation handles are invalid after a record is reused.
 
-use crate::ngx_palloc::{NgxSmallAllocation, NgxSmallPool, NgxSmallPoolError};
+use crate::ngx_palloc::{NgxAllocFaultPlan, NgxSmallAllocation, NgxSmallPool, NgxSmallPoolError};
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr::NonNull;
 
@@ -114,11 +114,25 @@ pub struct NgxPoolDestroyStats {
 
 impl NgxPool {
     pub fn new(pool_size: usize) -> Result<Self, NgxSmallPoolError> {
+        Self::with_fault_plan(pool_size, NgxAllocFaultPlan::none())
+    }
+
+    /// `ngx_create_pool` with injected native allocation failures; see
+    /// [`NgxAllocFaultPlan`] for the call numbering.
+    pub fn with_fault_plan(
+        pool_size: usize,
+        plan: NgxAllocFaultPlan,
+    ) -> Result<Self, NgxSmallPoolError> {
         Ok(Self {
-            small: NgxSmallPool::new(pool_size)?,
+            small: NgxSmallPool::with_fault_plan(pool_size, plan)?,
             large: Vec::new(),
             next_generation: 1,
         })
+    }
+
+    /// Native allocation calls made so far, creation included.
+    pub fn native_allocation_calls(&self) -> u64 {
+        self.small.native_allocation_calls()
     }
     pub(crate) fn pool_id(&self) -> u64 {
         self.small.pool_id()
@@ -186,6 +200,11 @@ impl NgxPool {
         size: usize,
         alignment: usize,
     ) -> Result<NgxPoolAllocation, NgxAlignError> {
+        // C calls posix_memalign() even for an invalid alignment, so the
+        // native call is numbered before the alignment is validated.
+        self.small
+            .native_allocation()
+            .map_err(|_| NgxAlignError::OutOfMemory)?;
         let aligned = AlignedMemory::new(size, alignment)?;
         // Allocate record after backing bytes (matches C error ordering).
         // If this fails, Rust drops the aligned buffer before returning.
@@ -218,6 +237,7 @@ impl NgxPool {
                 self.small.palloc(size)?
             })
         } else {
+            self.small.native_allocation()?;
             let mut buffer = Vec::new();
             buffer
                 .try_reserve_exact(size)

@@ -109,17 +109,22 @@ rust/
 ## Текущее состояние (2026-12-13)
 
 - Готово (differential): `ngx_crc32`, `ngx_murmurhash`, `ngx_parse`,
-  `ngx_parse_time`. Итого 4/43.
+  `ngx_parse_time`, `ngx_palloc`. Итого 5/43.
 - `ngx_string.c`: по `STRING_PORT_AUDIT.md` покрыты все 46/46 определений.
   Статус остаётся Partial до снятия блокеров из
   `STRING_MODULE_INTEGRATION_AUDIT.md`, в том числе настоящей
   перебалансировки rbtree, которая зависит от `ngx_rbtree.c`.
-- `ngx_palloc.c`: Partial. Осталось: reset после регистрации cleanup,
-  ветки OOM и сбоев, нативный C ABI.
-- Все 25 фикстур подтверждены верификаторами в `rust/reference/`
-  (≈1,02 млн проверок, gcc и clang, чисто под ASan/UBSan). Исходные
-  генераторы не сохранились, поэтому байт-в-байт перегенерация невозможна,
-  но каждое сохранённое значение пересчитывается из неизменённого C.
+- `ngx_palloc.c`: Complete (differential), включая ветки отказа выделения
+  (`NgxAllocFaultPlan`, фикстуры `palloc_faults` и `palloc_cleanup_faults`).
+  Вне объёма модуля (раздел «Completion scope» в `PALLOC_PORT_AUDIT.md`):
+  C ABI, реальные файловые операции, `NGX_DEBUG_PALLOC`, reset после
+  регистрации cleanup (в дереве nginx не используется).
+- Все 27 фикстур подтверждены верификаторами в `rust/reference/`
+  (≈1,09 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
+  исходные генераторы не сохранились, поэтому байт-в-байт перегенерация
+  невозможна, но каждое сохранённое значение пересчитывается из
+  неизменённого C. Новые фикстуры делаются по образцу `palloc_faults.c`:
+  одна программа и генерирует (`verify.sh --generate <имя>`), и проверяет.
 - Upstream-workflows nginx `Check Version Bump`, `Check Commit Message(s)` и
   `F5 Contributor License Agreement (CLA)` отключены в настройках Actions
   форка (2026-12-13). Файлы оставлены как в upstream, чтобы не было
@@ -127,9 +132,8 @@ rust/
 
 ## Следующие шаги
 
-1. Довести `ngx_palloc.c` до статуса Complete.
-2. Базовые структуры: `ngx_array`, `ngx_list`, `ngx_queue`, `ngx_rbtree`,
-   затем `ngx_hash`.
-3. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
+1. Базовые структуры: `ngx_array`, `ngx_list`, `ngx_queue`, `ngx_rbtree`
+   (последний снимает блокер `ngx_string.c`), затем `ngx_hash`.
+2. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
    затем event-слой на tokio, сборка бинарника, `nginx-tests`,
    нагрузочное сравнение с оригиналом.

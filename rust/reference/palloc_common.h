@@ -154,27 +154,32 @@ ref_block_index(ngx_pool_t *pool, ngx_pool_t *block)
 }
 
 
-/* Checks max, block count, current block, block states and large states. */
+typedef struct {
+    char  max[24];
+    char  blocks[24];
+    char  current[24];
+    char  states[REF_MAX_BLOCKS * 24];
+    char  large[REF_MAX_LARGE + 2];
+} ref_pool_desc_t;
+
+
+/* Describes max, block count, current block, block and large states. */
 
 static void
-ref_check_pool(ref_t *r, ngx_pool_t *pool, const char *max,
-    const char *nblocks, const char *current, const char *states,
-    const char *large_states)
+ref_describe_pool(ngx_pool_t *pool, ref_pool_desc_t *d)
 {
     static ngx_pool_t        *blocks[REF_MAX_BLOCKS];
     static ngx_pool_large_t  *large[REF_MAX_LARGE];
-    static char               buf[REF_MAX_BLOCKS * 24];
     size_t                    nb, nl, i;
     char                     *p;
 
-    ref_eq_i64(r, "pool max", max, (long long) pool->max);
+    sprintf(d->max, "%zu", pool->max);
 
     nb = ref_blocks(pool, blocks);
-    ref_eq_i64(r, "block count", nblocks, (long long) nb);
-    ref_eq_i64(r, "current block", current,
-               (long long) ref_block_index(pool, pool->current));
+    sprintf(d->blocks, "%zu", nb);
+    sprintf(d->current, "%zu", ref_block_index(pool, pool->current));
 
-    p = buf;
+    p = d->states;
 
     for (i = 0; i < nb; i++) {
         p += sprintf(p, "%s%zu:%lu", i ? "," : "",
@@ -182,16 +187,36 @@ ref_check_pool(ref_t *r, ngx_pool_t *pool, const char *max,
                      (unsigned long) blocks[i]->d.failed);
     }
 
-    ref_eq(r, "block states", states, buf);
-
     nl = ref_large(pool, large);
 
     for (i = 0; i < nl; i++) {
-        buf[i] = large[i]->alloc ? '1' : '0';
+        d->large[i] = large[i]->alloc ? '1' : '0';
     }
 
-    buf[nl] = '\0';
-    ref_eq(r, "large states", large_states, nl ? buf : "-");
+    d->large[nl] = '\0';
+
+    if (nl == 0) {
+        strcpy(d->large, "-");
+    }
+}
+
+
+/* Checks max, block count, current block, block states and large states. */
+
+static void
+ref_check_pool(ref_t *r, ngx_pool_t *pool, const char *max,
+    const char *nblocks, const char *current, const char *states,
+    const char *large_states)
+{
+    static ref_pool_desc_t  d;
+
+    ref_describe_pool(pool, &d);
+
+    ref_eq(r, "pool max", max, d.max);
+    ref_eq(r, "block count", nblocks, d.blocks);
+    ref_eq(r, "current block", current, d.current);
+    ref_eq(r, "block states", states, d.states);
+    ref_eq(r, "large states", large_states, d.large);
 }
 
 

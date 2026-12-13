@@ -37,6 +37,56 @@ pub enum NgxSmallPoolError {
     OutOfMemory,
 }
 
+/// Deterministic native-allocation failure plan for a pool.
+///
+/// The C pool makes one native allocation per `ngx_create_pool`, new small
+/// block, large buffer and `ngx_pmemalign` buffer (`posix_memalign()` or
+/// `malloc()`). The Rust pools number the same events from 0 for the pool's
+/// lifetime, creation included, and fail the listed calls as if the native
+/// allocator had returned NULL. Rust-internal metadata growth is not a C
+/// allocation and is not numbered.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NgxAllocFaultPlan {
+    failing: Vec<u64>,
+}
+
+impl NgxAllocFaultPlan {
+    /// No injected failures.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Fail the native allocation calls with these 0-based numbers.
+    pub fn failing(calls: impl IntoIterator<Item = u64>) -> Self {
+        let mut failing: Vec<u64> = calls.into_iter().collect();
+        failing.sort_unstable();
+        failing.dedup();
+        Self { failing }
+    }
+
+    fn fails(&self, call: u64) -> bool {
+        self.failing.binary_search(&call).is_ok()
+    }
+}
+
+/// Numbers native allocation calls and applies an [`NgxAllocFaultPlan`].
+#[derive(Clone, Debug, Default)]
+struct NativeAllocCounter {
+    plan: NgxAllocFaultPlan,
+    calls: u64,
+}
+
+impl NativeAllocCounter {
+    /// Records one native allocation call; `false` if it is planned to fail.
+    fn attempt(&mut self) -> bool {
+        let call = self.calls;
+        self.calls = call
+            .checked_add(1)
+            .expect("native allocation counter exhausted");
+        !self.plan.fails(call)
+    }
+}
+
 /// Stable, non-pointer identity for a single small-pool allocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NgxSmallAllocation {
@@ -133,13 +183,27 @@ pub struct NgxSmallPool {
     current: usize,
     epoch: usize,
     blocks: Vec<Block>,
+    native: NativeAllocCounter,
 }
 
 impl NgxSmallPool {
     /// Model `ngx_create_pool` for the verified 64-bit, 4096-page configuration.
     pub fn new(pool_size: usize) -> Result<Self, NgxSmallPoolError> {
+        Self::with_fault_plan(pool_size, NgxAllocFaultPlan::none())
+    }
+
+    /// `ngx_create_pool` with injected native allocation failures; call 0 is
+    /// the pool's own block. Returns `OutOfMemory` when it fails, like NULL.
+    pub fn with_fault_plan(
+        pool_size: usize,
+        plan: NgxAllocFaultPlan,
+    ) -> Result<Self, NgxSmallPoolError> {
         if pool_size < MIN_POOL_SIZE {
             return Err(NgxSmallPoolError::InvalidPoolSize);
+        }
+        let mut native = NativeAllocCounter { plan, calls: 0 };
+        if !native.attempt() {
+            return Err(NgxSmallPoolError::OutOfMemory);
         }
         let first = Block::new(pool_size, FIRST_HEADER)?;
         Ok(Self {
@@ -149,7 +213,23 @@ impl NgxSmallPool {
             current: 0,
             epoch: 1,
             blocks: vec![first],
+            native,
         })
+    }
+
+    /// Native allocation calls made so far, creation included.
+    pub fn native_allocation_calls(&self) -> u64 {
+        self.native.calls
+    }
+
+    /// Records a native allocation call made on behalf of this pool (large
+    /// and aligned buffers); `Err(OutOfMemory)` if the plan fails it.
+    pub(crate) fn native_allocation(&mut self) -> Result<(), NgxSmallPoolError> {
+        if self.native.attempt() {
+            Ok(())
+        } else {
+            Err(NgxSmallPoolError::OutOfMemory)
+        }
     }
 
     pub(crate) fn pool_id(&self) -> u64 {
@@ -208,6 +288,7 @@ impl NgxSmallPool {
 
         // C creates the new block before modifying the failed counters.
         // If allocating its backing bytes fails, leave this pool unchanged.
+        self.native_allocation()?;
         let block = Block::new(self.pool_size, FOLLOWING_HEADER + size)?;
         for index in self.current..self.blocks.len().saturating_sub(1) {
             let b = &mut self.blocks[index];
