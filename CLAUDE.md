@@ -60,6 +60,10 @@ rust/
    Граничные случаи включаются явно. Системные вызовы (close/unlink и т. п.)
    заменяются детерминированными заглушками, и это документируется.
    Harness и скрипт генерации **обязательно коммитятся** вместе с фикстурами.
+   Верификатор `rust/reference/<фикстура>.c` пересчитывает каждое значение
+   фикстуры через неизменённый C. Без него `verify.sh` и CI падают.
+   Формат заголовков (`REF-FIXTURE`, `REF-SOURCES`, `REF-EXTRACT`,
+   `REF-LDFLAGS`) описан в `rust/reference/README.md`.
 3. **Порт.** Реализовать в `crates/nginx-core/src/ngx_<...>.rs` на безопасном
    Rust: смещения вместо указателей, проверяемый доступ к срезам,
    generation-bound handles вместо сырых адресов. `unsafe` только с
@@ -75,7 +79,12 @@ rust/
    cargo clippy --workspace --all-targets --locked -- -D warnings
    cargo test --workspace --locked
    cargo test --release -p nginx-core --locked
+   reference/verify.sh              # C-верификаторы всех фикстур
    ```
+   Плюс прогон верификаторов под санитайзерами:
+   `ASAN_OPTIONS=allocator_may_return_null=1
+   REF_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+   rust/reference/verify.sh`.
    Эталонный результат — CI на закреплённом 1.85.1. Если локально другой
    toolchain и Clippy сообщает новые lint'ы, которых нет в 1.85.1, их
    не «чинят» в рамках модуля, а упоминают в PR.
@@ -107,18 +116,20 @@ rust/
   перебалансировки rbtree, которая зависит от `ngx_rbtree.c`.
 - `ngx_palloc.c`: Partial. Осталось: reset после регистрации cleanup,
   ветки OOM и сбоев, нативный C ABI.
-- **Долг:** эталонные C-программы для уже сгенерированных фикстур не
-  закоммичены. Их нужно восстановить в `rust/reference/` по аудитам и
-  убедиться, что они воспроизводят существующие `.tsv` байт в байт.
-- Upstream-workflows nginx (Version Bump, Commit Message, F5 CLA) падают
-  на PR форка. Для веток порта их нужно отключить или ограничить `master`.
+- Все 25 фикстур подтверждены верификаторами в `rust/reference/`
+  (≈1,02 млн проверок, gcc и clang, чисто под ASan/UBSan). Исходные
+  генераторы не сохранились, поэтому байт-в-байт перегенерация невозможна,
+  но каждое сохранённое значение пересчитывается из неизменённого C.
+- Upstream-workflows nginx `Check Version Bump`, `Check Commit Message(s)` и
+  `F5 Contributor License Agreement (CLA)` отключены в настройках Actions
+  форка (2026-12-13). Файлы оставлены как в upstream, чтобы не было
+  конфликтов при синхронизации `master`. `pull_request_target` не разрешать.
 
 ## Следующие шаги
 
-1. Восстановить эталонные программы на C в `rust/reference/`.
-2. Довести `ngx_palloc.c` до статуса Complete.
-3. Базовые структуры: `ngx_array`, `ngx_list`, `ngx_queue`, `ngx_rbtree`,
+1. Довести `ngx_palloc.c` до статуса Complete.
+2. Базовые структуры: `ngx_array`, `ngx_list`, `ngx_queue`, `ngx_rbtree`,
    затем `ngx_hash`.
-4. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
+3. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
    затем event-слой на tokio, сборка бинарника, `nginx-tests`,
    нагрузочное сравнение с оригиналом.
