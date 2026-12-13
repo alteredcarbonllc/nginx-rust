@@ -309,6 +309,53 @@ impl NgxSmallPool {
         })
     }
 
+    /// `ngx_array` in-place growth: if `id` ends exactly at the *first*
+    /// block's cursor (C `pool->d.last`, not `pool->current`) and `extra`
+    /// more bytes fit before that block's end, advance the cursor and return
+    /// the enlarged allocation. Otherwise the pool is unchanged.
+    pub(crate) fn grow_at_first_block_tail(
+        &mut self,
+        id: NgxSmallAllocation,
+        extra: usize,
+    ) -> Option<NgxSmallAllocation> {
+        if id.pool_id != self.pool_id || id.epoch != self.epoch || id.block != 0 {
+            return None;
+        }
+        let end = id.offset.checked_add(id.len)?;
+        let block = self.blocks.first_mut()?;
+        if end != block.last {
+            return None;
+        }
+        let last = block.last.checked_add(extra)?;
+        if last > self.pool_size {
+            return None;
+        }
+        block.last = last;
+        Some(NgxSmallAllocation {
+            len: id.len + extra,
+            ..id
+        })
+    }
+
+    /// `ngx_array_destroy` rewind: if `id` ends exactly at the first block's
+    /// cursor, move the cursor back to the start of `id`.
+    pub(crate) fn release_at_first_block_tail(&mut self, id: NgxSmallAllocation) -> bool {
+        if id.pool_id != self.pool_id || id.epoch != self.epoch || id.block != 0 {
+            return false;
+        }
+        let Some(end) = id.offset.checked_add(id.len) else {
+            return false;
+        };
+        let Some(block) = self.blocks.first_mut() else {
+            return false;
+        };
+        if end != block.last {
+            return false;
+        }
+        block.last = id.offset;
+        true
+    }
+
     /// NGINX reset keeps every block, but starts all block cursors at
     /// `sizeof(ngx_pool_t)` (80), even secondary blocks previously starting
     /// at 32. Epoch invalidates every previously issued small handle.
