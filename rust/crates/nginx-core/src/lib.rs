@@ -47,3 +47,5 @@ pub mod ngx_palloc_large;
 pub mod ngx_palloc_lifecycle;
 
 pub mod ngx_palloc_cleanup;
+
+pub mod ngx_palloc_faults;

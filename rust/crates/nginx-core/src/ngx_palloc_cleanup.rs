@@ -9,7 +9,7 @@
 //! after any cleanup registration.  C keeps cleanup pointers while reusing
 //! their pool storage; silently modeling that could create dangling aliases.
 
-use crate::ngx_palloc::NgxSmallPoolError;
+use crate::ngx_palloc::{NgxAllocFaultPlan, NgxSmallPoolError};
 use crate::ngx_palloc_large::{NgxPool, NgxPoolAllocation, NgxPoolDestroyStats};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,8 +65,17 @@ pub struct NgxCleanupPool {
 
 impl NgxCleanupPool {
     pub fn new(pool_size: usize) -> Result<Self, NgxSmallPoolError> {
+        Self::with_fault_plan(pool_size, NgxAllocFaultPlan::none())
+    }
+
+    /// `ngx_create_pool` with injected native allocation failures; see
+    /// [`NgxAllocFaultPlan`] for the call numbering.
+    pub fn with_fault_plan(
+        pool_size: usize,
+        plan: NgxAllocFaultPlan,
+    ) -> Result<Self, NgxSmallPoolError> {
         Ok(Self {
-            pool: NgxPool::new(pool_size)?,
+            pool: NgxPool::with_fault_plan(pool_size, plan)?,
             cleanup: Vec::new(),
             events: Vec::new(),
             alerts: 0,
@@ -74,6 +83,10 @@ impl NgxCleanupPool {
         })
     }
 
+    /// Native allocation calls made so far, creation included.
+    pub fn native_allocation_calls(&self) -> u64 {
+        self.pool.native_allocation_calls()
+    }
     pub fn max_small(&self) -> usize {
         self.pool.max_small()
     }
