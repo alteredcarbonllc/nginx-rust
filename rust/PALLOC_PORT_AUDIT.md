@@ -1,7 +1,7 @@
 # ngx_palloc.c — allocation contract and dependency preflight
 
 **Source checkpoint:** `5f8ac3f86`, `feat/tokio-runtime` (2026-12-06).
-**Status:** Partial: original C allocation contract and Rust small-pool adapter differentially verified; full allocator integration pending.
+**Status:** Complete (differential) since `c63657b` — every live function of `ngx_palloc.c` is ported and differentially tested, including native allocation failure branches. Native C ABI, real OS file operations and `NGX_DEBUG_PALLOC` builds are excluded; see "Completion scope" at the end. Earlier sections record the history and are not current status.
 **Scope:** original `src/core/ngx_palloc.c` and `ngx_palloc.h` unchanged.
 
 ## Tested original C small-allocation behavior
@@ -180,3 +180,68 @@ handle large allocation and cleanup/lifecycle as separate phases.
   This does **not** model the in-memory C `ngx_pool_t`/`ngx_pool_data_t`
   fields or constitute a raw-pointer/FFI ABI replacement; fault injection,
   platform branches, cleanup OS integration and consumer integration remain.
+
+## Native allocation failures (differential tests passed)
+
+- `rust/reference/palloc_faults.c` and `palloc_cleanup_faults.c` run the
+  unmodified `ngx_palloc.c` with `-Wl,--wrap=posix_memalign,--wrap=malloc`
+  and number every native allocation the pool code makes, starting with
+  `ngx_create_pool`. Calls in a fixed-seed fault set fail (ENOMEM / NULL).
+  Each program is the fixture's generator (`--generate`) and its verifier.
+- Branches covered: `ngx_create_pool` → NULL; `ngx_palloc_block` → NULL with
+  block cursors and `failed` counters unchanged; `ngx_palloc_large` buffer
+  failure, and record failure after a successful buffer (`ngx_free(p)`);
+  `ngx_pmemalign` buffer and record failures, including invalid alignments,
+  for which C still calls `posix_memalign()`; `ngx_pcalloc`;
+  `ngx_pool_cleanup_add` node failure and data failure after the node was
+  allocated (node space consumed, nothing linked).
+- 4,096 A/N/C/M/F/R traces (2,257 with a NULL result, 130 failed creations)
+  and 4,096 palloc/`cleanup_add` traces (1,704 with a NULL result) compare
+  outputs, block and large states, cleanup node counts and native call
+  counts. A mutation check (counting after the alignment check) fails both.
+- Rust: `NgxAllocFaultPlan` and `with_fault_plan()` on `NgxSmallPool`,
+  `NgxPool` and `NgxCleanupPool` number the same events. Rust-internal
+  metadata growth (`Vec` pushes) is not a C allocation; it is neither
+  numbered nor fallible and would abort on exhaustion.
+- Generated traces free only allocations made since the last reset and
+  never free one twice: in C a stale pointer can equal a newer `malloc()`
+  result, which depends on the C allocator rather than on NGINX.
+
+## Caller audit: reset with registered cleanups (NRS-035, NRS-036)
+
+- In-tree callers of `ngx_reset_pool`: `ngx_http_geo_module.c` (2) and
+  `ngx_stream_geo_module.c` (2), all on the per-directive `cf->pool` of the
+  geo block parser. No path reachable from them calls
+  `ngx_pool_cleanup_add` on that pool (`ngx_conf_parse` opens and closes
+  include files itself). Reset after cleanup registration is therefore not
+  used inside NGINX.
+- `NgxCleanupPool::try_reset()` keeps rejecting that sequence. Safe Rust
+  cannot reproduce C's dangling cleanup list over recycled memory; this is a
+  documented divergence for out-of-tree callers, not a gap in the port.
+
+## Completion scope
+
+`ngx_palloc.c` counts as **Complete (differential)** under the porting
+gate: all 15 live functions (`ngx_create_pool`, `ngx_destroy_pool`,
+`ngx_reset_pool`, `ngx_palloc`, `ngx_pnalloc`, `ngx_palloc_small`,
+`ngx_palloc_block`, `ngx_palloc_large`, `ngx_pmemalign`, `ngx_pfree`,
+`ngx_pcalloc`, `ngx_pool_cleanup_add`, `ngx_pool_run_cleanup_file`,
+`ngx_pool_cleanup_file`, `ngx_pool_delete_file`) are ported, and 7 fixtures
+(49,152 traces) pass against the unmodified C on Linux x86_64/glibc,
+default build options, page size 4096.
+
+Explicitly **not** claimed, and tracked as integration work outside this
+module:
+
+- **Native C ABI / raw pointers.** Allocations are typed handles; no C
+  caller can use the Rust pool yet. Same as every other completed module.
+- **Real OS file operations.** `ngx_pool_cleanup_file` and
+  `ngx_pool_delete_file` are ported as dispatch with deterministic
+  close/unlink results and logging levels; real descriptors, paths and
+  `ngx_log_t` integration belong to the OS/runtime layer.
+- **`NGX_DEBUG_PALLOC`.** A manual developer define (not a configure
+  option) that routes every `ngx_palloc`/`ngx_pnalloc` to the large path.
+  Not modeled. `NGX_DEBUG` only adds debug logging.
+- **Reset after cleanup registration** (see the caller audit above).
+- `ngx_get_cached_block` is inside `#if 0` in the C source and is not
+  compiled; it is intentionally not ported.

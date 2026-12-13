@@ -516,6 +516,11 @@ original C implementation unless the row says otherwise.
 - **Action:** Port cleanup registration/dispatch, test cleanup ordering and
   reset behavior, review callers for reset with registered cleanup pointers,
   and add sanitizers and lifetime tests before integration.
+- **Update (2026-12-13):** Cleanup registration/dispatch is ported and
+  tested. No in-tree `ngx_reset_pool` caller (http/stream geo) registers
+  cleanups on the pool it resets, so the dangling-cleanup sequence is not
+  reachable inside NGINX; the Rust wrapper keeps rejecting it. Third-party
+  modules remain a caller-contract risk.
 
 ### NRS-036 — Cleanup callbacks, reset lifetime and file-system side effects
 
@@ -535,6 +540,12 @@ original C implementation unless the row says otherwise.
 - **Action:** Audit NGINX reset callers, design real file/FD ownership and
   callback APIs with exact-once semantics, inject OS/OOM failures, and run
   sanitizer and integration tests before claiming a drop-in port.
+- **Update (2026-12-13):** Caller audit done — the only in-tree
+  `ngx_reset_pool` callers (http and stream geo modules) never register
+  cleanups on the reset pool. Native allocation failures are injected and
+  differentially tested (`palloc_faults`, `palloc_cleanup_faults`); C
+  verifiers run under ASan/UBSan. Real file/FD integration and a C ABI
+  remain open, outside the `ngx_palloc.c` module completion.
 
 ### NRS-037 — Cross-pool typed handle collision in Rust allocation adapters
 
@@ -567,8 +578,9 @@ original C implementation unless the row says otherwise.
   unsafe slice conversions expose initialized bytes within the original
   logical length, excluding rounded allocation padding. Tests exercise real
   addresses across growth and reset, including aligned request pointers.
-- **Status:** Address alignment corrected for the pinned target; complete C
-  layout, FFI, sanitizers and OOM injection remain unverified. This is an
+- **Status:** Address alignment corrected for the pinned target; OOM
+  injection is differentially tested (2026-12-13); complete C layout and FFI
+  remain unverified. This is an
   integration/compatibility finding, not a confirmed exploitable issue.
 - **Action:** Keep this target constraint explicit; audit pointer ownership,
   exact C structure layout and API compatibility before any raw-pointer bridge.

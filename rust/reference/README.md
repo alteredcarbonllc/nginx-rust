@@ -12,11 +12,16 @@ most fixtures hold seeded random inputs, so a byte-identical regeneration is
 not possible. Verification proves the property that matters: every stored
 output equals the C output for its stored input.
 
+`palloc_faults` and `palloc_cleanup_faults` were created later together
+with their generators: the same program writes the fixture with
+`--generate` (fixed seed) and verifies it otherwise.
+
 ## Running
 
 ```sh
 rust/reference/verify.sh                  # all verifiers, all fixtures
 rust/reference/verify.sh parse http_time  # selected verifiers
+rust/reference/verify.sh --generate palloc_faults  # regenerate, then verify
 CC=clang rust/reference/verify.sh
 ASAN_OPTIONS=allocator_may_return_null=1 \
 REF_CFLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined" \
@@ -64,14 +69,15 @@ verifier or a verifier names a missing fixture.
 | `common.h` | fixture reader, hex helpers, comparisons, report |
 | `stubs.h` | `ngx_cycle` and a no-op `ngx_log_error_core()` |
 | `palloc_common.h` | `ngx_pool_t` introspection in fixture notation |
-| `palloc_trace.h` | A/N/C/M/F/R pool trace interpreter, `free()` counter |
+| `palloc_trace.h` | A/N/C/M/F/R pool trace interpreter (step-wise), `free()` counter |
+| `palloc_faults.h` | numbered `posix_memalign`/`malloc` failure injection, fixed-seed PRNG |
 | `<fixture>.c` | one verifier per fixture; its header comment documents the columns and any input the C code cannot take (guarded calls) |
 
 ## Adding a fixture
 
-1. Write the generator so it is deterministic (fixed seed, no addresses or
-   time) and commit it next to the verifier, e.g. as `gen_<name>.py` or as a
-   C program; it may reuse `common.h`.
+1. Prefer one program that generates and verifies: handle `--generate` in
+   `main()` and print the fixture to stdout (see `palloc_faults.c`). Keep
+   it deterministic: fixed seed, no addresses or time in the output.
 2. Write `<name>.c` with the headers above. Call the C code exactly as NGINX
    callers do; when an input is outside the C contract (undefined pointer
    arithmetic, `n == 0` reads), do not call C and document the guard.
