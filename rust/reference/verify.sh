@@ -16,6 +16,11 @@
 # clean. Sources are compiled straight from src/; nothing in src/ is changed.
 #
 # Usage: rust/reference/verify.sh [verifier-name ...]
+#        rust/reference/verify.sh --generate verifier-name
+#
+# --generate runs "<verifier> --generate" and writes its standard output to
+# the verifier's fixture (only verifiers that carry a generator support it),
+# then verifies the new fixture.
 # Environment: CC (default cc), REF_CFLAGS (extra flags, e.g. sanitizers),
 #              REF_KEEP=1 keeps the temporary directory.
 #
@@ -23,6 +28,17 @@
 # by exactly one verifier.
 
 set -eu
+
+GENERATE=0
+
+if [ "${1:-}" = "--generate" ]; then
+    if [ $# -ne 2 ]; then
+        echo "usage: $0 --generate verifier-name" >&2
+        exit 2
+    fi
+    GENERATE=1
+    shift
+fi
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 REF="$ROOT/rust/reference"
@@ -128,6 +144,12 @@ for src in $LIST; do
     # shellcheck disable=SC2086
     $CC $CFLAGS $INCS "$src" $objs -Wl,--gc-sections $ldflags \
         -o "$WORK/$name"
+
+    if [ "$GENERATE" = 1 ]; then
+        "$WORK/$name" --generate >"$WORK/$fixture"
+        mv "$WORK/$fixture" "$FIX/$fixture"
+        echo "generated $fixture ($(wc -l <"$FIX/$fixture") lines)"
+    fi
 
     "$WORK/$name" "$FIX/$fixture" || status=1
 done
