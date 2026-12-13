@@ -667,6 +667,30 @@ original C implementation unless the row says otherwise.
   runtime `n` after the port; consider treating `nalloc == 0` like
   `push_n` does. No C change now (policy: defer fixes).
 
+### NRS-042 — `ngx_list` with zero capacity or overflowing sizes
+
+- **Location:** `src/core/ngx_list.h` `ngx_list_init()` (`n * size`);
+  `src/core/ngx_list.c` `ngx_list_push()` (`l->nalloc * l->size`).
+- **Evidence:** Same class as NRS-040/041. For a list initialised with
+  `n = 0`, the first push finds `last->nelts == nalloc` (0 == 0), links a new
+  part with `ngx_palloc(pool, 0)` and returns its element 0 — outside the
+  0-byte allocation — then sets `nelts = 1`. From then on `nelts` never
+  equals `nalloc` again, so every further push returns the next element past
+  the same 0-byte part and never allocates. The size products are unchecked
+  and can wrap.
+- **Reachability:** 21 in-tree `ngx_list_create`/`ngx_list_init` calls; all
+  pass constants except `ngx_init_cycle()` (`open_files`, `shared_memory`),
+  which falls back to 20 and 1 when the old list is empty, so `n` is never 0
+  there. No in-tree trigger found; third-party modules can hit it.
+- **Rust port:** `NgxList::push` refuses with
+  `NgxListError::ZeroCapacityPush` and sizes use checked arithmetic
+  (`NgxListError::Overflow`). The `list` fixture creates zero-capacity lists
+  but never pushes onto them.
+- **Status:** Latent memory corruption on a C contract violation; **no
+  in-tree trigger found**.
+- **Action:** Keep callers' `n > 0` invariant in mind when porting
+  `ngx_cycle.c`; consider asserting `n > 0` in a later hardening pass.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
