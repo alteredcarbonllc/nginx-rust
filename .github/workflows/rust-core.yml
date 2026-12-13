@@ -47,3 +47,21 @@ jobs:
         run: cargo test --workspace --locked
       - name: Release nginx-core regression
         run: cargo test --release -p nginx-core --locked
+
+  c-reference:
+    name: C reference fixtures (plain and ASan/UBSan)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Verify fixtures against unmodified NGINX C
+        run: rust/reference/verify.sh
+      - name: Verify fixtures under AddressSanitizer and UBSan
+        env:
+          # Fixtures deliberately pass invalid posix_memalign() alignments.
+          ASAN_OPTIONS: allocator_may_return_null=1
+          REF_CFLAGS: >-
+            -fsanitize=address,undefined -fno-omit-frame-pointer
+            -fno-sanitize-recover=undefined
+        run: rust/reference/verify.sh
