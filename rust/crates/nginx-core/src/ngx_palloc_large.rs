@@ -278,6 +278,32 @@ impl NgxPool {
         Ok(allocation)
     }
 
+    /// In-place growth at the first block's cursor (see
+    /// `NgxSmallPool::grow_at_first_block_tail`). Large allocations never
+    /// grow in place: in C their address is not inside the pool block.
+    pub(crate) fn grow_in_place(
+        &mut self,
+        allocation: NgxPoolAllocation,
+        extra: usize,
+    ) -> Option<NgxPoolAllocation> {
+        match allocation {
+            NgxPoolAllocation::Small(id) => self
+                .small
+                .grow_at_first_block_tail(id, extra)
+                .map(NgxPoolAllocation::Small),
+            NgxPoolAllocation::Large { .. } => None,
+        }
+    }
+
+    /// Rewinds the first block's cursor over `allocation` if it is the last
+    /// allocation there; large allocations are left alone, as in C.
+    pub(crate) fn release_tail(&mut self, allocation: NgxPoolAllocation) -> bool {
+        match allocation {
+            NgxPoolAllocation::Small(id) => self.small.release_at_first_block_tail(id),
+            NgxPoolAllocation::Large { .. } => false,
+        }
+    }
+
     pub fn pfree(&mut self, allocation: NgxPoolAllocation) -> NgxFreeResult {
         let NgxPoolAllocation::Large {
             pool_id,

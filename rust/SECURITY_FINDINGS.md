@@ -619,6 +619,54 @@ original C implementation unless the row says otherwise.
   directive or guarding `ngx_strnstr()` for `*s2 == 0`. No C change now
   (policy: defer fixes).
 
+### NRS-040 — Unchecked size arithmetic in `ngx_array`
+
+- **Location:** `src/core/ngx_array.h` `ngx_array_init()` (`n * size`);
+  `src/core/ngx_array.c` `ngx_array_push()` (`a->size * a->nalloc`,
+  `2 * size`) and `ngx_array_push_n()` (`n * a->size`, `a->nelts + n`,
+  `nalloc * a->size`).
+- **Evidence:** None of these products or sums is checked. A wrapped size
+  allocates a small region while `nalloc`/`nelts` describe a large one, and
+  later element writes land outside the allocation. In-place growth also
+  forms `p->d.last + size` before comparing it with `p->d.end`.
+- **Reachability:** Arguments are mostly compile-time element sizes and
+  small counts; counts derived from configuration (for example
+  `passwords->nelts`, certificate lists) are bounded by parsing. No
+  attacker-controlled path was identified; not audited exhaustively.
+- **Rust port:** `ngx_array.rs` uses checked arithmetic and returns
+  `NgxArrayError::Overflow` before allocating. Fixtures never overflow.
+- **Status:** Caller-contract review item; **not a confirmed vulnerability**.
+- **Action:** Audit callers with runtime counts after the port.
+
+### NRS-041 — `ngx_array_push()` on a zero-capacity array writes outside its allocation
+
+- **Location:** `src/core/ngx_array.c`, `ngx_array_push()`.
+- **Evidence:** For `nalloc == 0` (array created with `n = 0`) that cannot
+  grow in place, C computes `size = a->size * 0`, allocates
+  `ngx_palloc(p, 0)`, keeps `a->nalloc *= 2` at 0, and still returns
+  `elts + a->size * nelts` and increments `nelts`. Every later push sees
+  `nelts != nalloc` and never grows again. Reproduced with the unmodified
+  C: after two pushes `nalloc = 0`, `nelts = 2`, both elements lie past the
+  pool cursor, so subsequent pool allocations overwrite them (and writes may
+  run past the block end). The fixture generator crashed with
+  `double free or corruption` on this sequence before it was excluded.
+  `ngx_array_push_n()` handles `nalloc == 0` correctly
+  (`2 * max(n, nalloc)`).
+- **Reachability:** In-tree callers that pass a runtime count guard zero
+  before pushing (`ngx_ssl_preserve_passwords` returns early for no
+  passwords; the SSL certificate value arrays are created only when
+  certificates exist). Not audited exhaustively; third-party modules can
+  hit it with `ngx_array_create(pool, 0, size)` followed by `push`.
+- **Rust port:** `NgxArray::push` refuses with
+  `NgxArrayError::ZeroCapacityPush` instead of returning an out-of-bounds
+  element; this differs from C only on the undefined sequence, which the
+  fixtures exclude. A regression test covers it.
+- **Status:** Confirmed latent memory-corruption on a C contract violation;
+  **no in-tree trigger found**.
+- **Action:** Audit all `ngx_array_create`/`ngx_array_init` callers with a
+  runtime `n` after the port; consider treating `nalloc == 0` like
+  `push_n` does. No C change now (policy: defer fixes).
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
