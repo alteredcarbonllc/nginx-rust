@@ -691,6 +691,33 @@ original C implementation unless the row says otherwise.
 - **Action:** Keep callers' `n > 0` invariant in mind when porting
   `ngx_cycle.c`; consider asserting `n > 0` in a later hardening pass.
 
+### NRS-043 — `ngx_queue` macros have no structural checks
+
+- **Location:** `src/core/ngx_queue.h` (`ngx_queue_remove`, `ngx_queue_add`,
+  `ngx_queue_split`, `ngx_queue_insert_*`); `src/core/ngx_queue.c`
+  (`ngx_queue_middle`, `ngx_queue_sort`).
+- **Evidence:** The macros rewire links unconditionally:
+  - without `NGX_DEBUG`, `ngx_queue_remove(x)` leaves `x->prev/next`
+    pointing at its former neighbours, so a second remove of `x` is silent
+    while those neighbours are still adjacent, but rewires the wrong nodes
+    once they have changed (with `NGX_DEBUG` the links are NULL and a second
+    remove crashes instead);
+  - inserting a node that is still linked elsewhere detaches nothing and
+    leaves two queues sharing it;
+  - `ngx_queue_add(h, n)` with an empty `n` keeps `h` correct but sets
+    `n->prev` to `h`'s last element, so `n` stops being a valid empty queue
+    (harmless inside `ngx_queue_sort`, whose `tail` is a discarded local);
+  - `ngx_queue_middle` and `ngx_queue_sort` walk until they reach the head
+    and never terminate on a malformed cycle.
+- **Rust port:** `ngx_queue.rs` reproduces these link updates exactly on an
+  index arena (no memory unsafety: every link is a valid index), so the
+  same logical corruption and non-termination are possible there. The
+  `queue` fixture only uses well-formed queues.
+- **Status:** Caller-contract item for every module that embeds queues
+  (timers, connection reuse, caches); **not a vulnerability by itself**.
+- **Action:** When porting callers, audit double-remove and re-insert paths;
+  consider a checked queue type in a later hardening pass.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
