@@ -585,6 +585,40 @@ original C implementation unless the row says otherwise.
 - **Action:** Keep this target constraint explicit; audit pointer ownership,
   exact C structure layout and API compatibility before any raw-pointer bridge.
 
+### NRS-039 — Empty needle makes `ngx_strnstr()` read past the needle terminator
+
+- **Location:** `src/core/ngx_string.c:696-698`, `ngx_strnstr()`; in-tree
+  caller `src/http/modules/ngx_http_fastcgi_module.c:1853`
+  (`fastcgi_catch_stderr` patterns).
+- **Evidence:** The function reads the first needle byte with `s2++` and then
+  calls `ngx_strlen(s2)` without checking that byte. For an empty needle
+  (`""`) `s2` already points past the terminating NUL, so `strlen` reads
+  memory after the needle object until some later zero byte. Confirmed under
+  AddressSanitizer with a 1-byte `malloc` holding `""`: heap-buffer-overflow,
+  READ of size 1, 0 bytes after the region, from `ngx_string.c:698`.
+  The search result itself is still NULL (a first byte of 0 can never match),
+  so the defect is the over-read and the garbage `n`, not a wrong answer.
+- **Reachability (not tested end to end):** `fastcgi_catch_stderr ""` would
+  store an empty config string. Config words are allocated from `cf->pool`
+  with a trailing NUL (`ngx_conf_file.c:772`, `:808`), so the over-read
+  normally lands in adjacent pool memory and stays invisible; it can leave
+  the pool block only if the word ends exactly at the block end. The value
+  comes from the administrator's configuration, not from a client, and the
+  scan runs on every FastCGI stderr record. Whether the config parser accepts
+  an empty quoted argument here has not been run against a real nginx.
+- **Rust port:** `ngx_string_search.rs` derives the needle from a bounded
+  slice (`c_string`) and returns `None` for an empty needle without reading
+  past it. The `string_search` fixture contains empty-needle rows; its C
+  verifier passes because `rust/reference/common.h` gives every decoded
+  buffer 16 NUL guard bytes, which keeps the C over-read inside the
+  allocation. The guard is intentional and documented there.
+- **Status:** Confirmed C out-of-object read for an empty needle; impact
+  limited and configuration-only; **not a demonstrated exploit**.
+- **Action:** After the port, run nginx with `fastcgi_catch_stderr ""` under
+  ASan to settle reachability; consider rejecting empty patterns in the
+  directive or guarding `ngx_strnstr()` for `*s2 == 0`. No C change now
+  (policy: defer fixes).
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
