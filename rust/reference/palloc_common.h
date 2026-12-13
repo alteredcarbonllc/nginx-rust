@@ -247,30 +247,4 @@ ref_touch(ref_t *r, void *p, size_t n, int zeroed)
 }
 
 
-/* Splits a ',' separated trace in place. */
-
-static size_t
-ref_split(char *s, char sep, char **out, size_t max)
-{
-    size_t  n;
-
-    n = 0;
-
-    for ( ;; ) {
-        if (n == max) {
-            abort();
-        }
-
-        out[n++] = s;
-        s = strchr(s, sep);
-
-        if (s == NULL) {
-            return n;
-        }
-
-        *s++ = '\0';
-    }
-}
-
-
 #endif /* REF_PALLOC_COMMON_H */
