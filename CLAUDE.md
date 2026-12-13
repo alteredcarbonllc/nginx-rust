@@ -110,8 +110,10 @@ rust/
 - **Долг:** эталонные C-программы для уже сгенерированных фикстур не
   закоммичены. Их нужно восстановить в `rust/reference/` по аудитам и
   убедиться, что они воспроизводят существующие `.tsv` байт в байт.
-- Upstream-workflows nginx (Version Bump, Commit Message, F5 CLA) падают
-  на PR форка. Для веток порта их нужно отключить или ограничить `master`.
+- Upstream-workflows nginx `Check Version Bump`, `Check Commit Message(s)` и
+  `F5 Contributor License Agreement (CLA)` отключены в настройках Actions
+  форка (2026-12-13). Файлы оставлены как в upstream, чтобы не было
+  конфликтов при синхронизации `master`. `pull_request_target` не разрешать.
 
 ## Следующие шаги
 
