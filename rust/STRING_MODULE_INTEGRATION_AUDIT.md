@@ -99,4 +99,3 @@ fixtures, all verified against the unmodified C by `rust/reference/`), and
 the two definitions that depend on other core modules run on their real
 ports. Not claimed: a C ABI or drop-in header replacement, runtime use,
 platforms other than Linux x86_64/glibc, and resolution of the NRS items.
-
