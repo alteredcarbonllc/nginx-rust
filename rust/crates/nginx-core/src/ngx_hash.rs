@@ -1,6 +1,8 @@
 //! Port of NGINX `src/core/ngx_hash.c`: hash keys, `ngx_hash_init` and
-//! `ngx_hash_find` (exact-match hash). Wildcard hashes and the key builder
-//! (`ngx_hash_keys_array_init`, `ngx_hash_add_key`) are separate groups.
+//! `ngx_hash_find` (exact-match hash), and wildcard hashes
+//! (`ngx_hash_wildcard_init`, `ngx_hash_find_wc_head`,
+//! `ngx_hash_find_wc_tail`, `ngx_hash_find_combined`). The key builder
+//! (`ngx_hash_keys_array_init`, `ngx_hash_add_key`) is a separate group.
 //!
 //! `ngx_hash_init` builds the table in [`NgxPool`] memory exactly as C does:
 //! the same bucket-count search, the same pool allocations (`ngx_pcalloc`
@@ -23,6 +25,7 @@
 //! that has data makes C divide by zero (NRS-044); Rust returns
 //! [`NgxHashError::DivisionByZero`].
 
+use crate::ngx_array::{NgxArray, NgxArrayError};
 use crate::ngx_palloc::NgxSmallPoolError;
 use crate::ngx_palloc_large::{NgxPool, NgxPoolAllocation};
 
@@ -106,6 +109,14 @@ pub enum NgxHashError {
     Pool(NgxSmallPoolError),
     /// C divides by zero here (NRS-044).
     DivisionByZero,
+    /// A wildcard name without data (C dereferences NULL).
+    NullWildcardName,
+    /// A wildcard data value whose two low bits are set: C would read them
+    /// as tag bits. Values must be pointer-aligned (multiples of 4).
+    MisalignedValue,
+    /// Two identical dot-free wildcard names in one group: C computes a
+    /// length of `SIZE_MAX` for the nested name (NRS-045).
+    DuplicateWildcardName,
 }
 
 /// One element of a bucket walk: offset from the aligned region start,
@@ -412,6 +423,338 @@ impl NgxHash {
     }
 }
 
+/// `sizeof(ngx_hash_key_t)`: the element size of the temporary arrays.
+const HASH_KEY_SIZE: usize = 32;
+
+/// One `ngx_hash_wildcard_t`: an exact hash of labels and its own value.
+#[derive(Clone, Debug)]
+pub struct NgxWildcardNode {
+    pub hash: NgxHash,
+    /// `hwc->value`; 0 is NULL.
+    pub value: u64,
+}
+
+/// A wildcard hash built by `ngx_hash_wildcard_init`: the top-level
+/// `ngx_hash_wildcard_t` and the nested ones it points to.
+///
+/// In C an element value whose bit 1 is set is a pointer to a nested
+/// `ngx_hash_wildcard_t` with two tag bits; here it is
+/// `(node index << 2) | tag`, with the same tag meanings:
+/// `00` data for "example.com" and "*.example.com", `01` data for
+/// "*.example.com" only, `10` nested hash allowing both, `11` nested hash
+/// allowing "*.example.com" only.
+#[derive(Clone, Debug)]
+pub struct NgxWildcardHash {
+    nodes: Vec<NgxWildcardNode>,
+    root: usize,
+}
+
+/// The pool for `hinit->temp_pool`: the main pool itself or another one.
+pub enum NgxTempPool<'a> {
+    Same,
+    Other(&'a mut NgxPool),
+}
+
+fn temp<'a>(pool: &'a mut NgxPool, temp_pool: &'a mut NgxTempPool<'_>) -> &'a mut NgxPool {
+    match temp_pool {
+        NgxTempPool::Same => pool,
+        NgxTempPool::Other(t) => t,
+    }
+}
+
+/// `ngx_hash_wildcard_init`: `names` are already converted and sorted as
+/// `ngx_hash_add_key` and the caller leave them; `key` is `hinit->key`.
+/// The top-level hash is allocated with a wildcard header, as callers set
+/// `hinit->hash = NULL`.
+pub fn ngx_hash_wildcard_init(
+    pool: &mut NgxPool,
+    mut temp_pool: NgxTempPool<'_>,
+    max_size: usize,
+    bucket_size: usize,
+    key: fn(&[u8]) -> u64,
+    names: &[NgxHashKey],
+) -> (Result<NgxWildcardHash, NgxHashError>, Vec<NgxHashLog>) {
+    let mut log = Vec::new();
+    let mut entries = Vec::with_capacity(names.len());
+
+    for name in names {
+        let Some(bytes) = name.key.as_deref() else {
+            return (Err(NgxHashError::NullWildcardName), log);
+        };
+        if name.value & 3 != 0 {
+            return (Err(NgxHashError::MisalignedValue), log);
+        }
+        entries.push((bytes, name.value));
+    }
+
+    let mut nodes = Vec::new();
+    let init = NgxHashInit {
+        max_size,
+        bucket_size,
+        wildcard_header: true,
+    };
+    let result = wildcard_level(
+        pool,
+        &mut temp_pool,
+        &init,
+        key,
+        &entries,
+        &mut nodes,
+        &mut log,
+    )
+    .map(|root| NgxWildcardHash { nodes, root });
+    (result, log)
+}
+
+fn array_error(log: &mut Vec<NgxHashLog>, e: NgxArrayError) -> NgxHashError {
+    match e {
+        NgxArrayError::Pool(p) => {
+            log.push(NgxHashLog::Alloc);
+            NgxHashError::Pool(p)
+        }
+        _ => NgxHashError::Pool(NgxSmallPoolError::OutOfMemory),
+    }
+}
+
+fn wildcard_level(
+    pool: &mut NgxPool,
+    temp_pool: &mut NgxTempPool<'_>,
+    init: &NgxHashInit,
+    key: fn(&[u8]) -> u64,
+    names: &[(&[u8], u64)],
+    nodes: &mut Vec<NgxWildcardNode>,
+    log: &mut Vec<NgxHashLog>,
+) -> Result<usize, NgxHashError> {
+    let nelts = names.len();
+
+    // curr_names and next_names: ngx_array_init on the temp pool with
+    // nelts slots each; pushes never exceed nelts, so they never grow.
+    NgxArray::init(temp(pool, temp_pool), nelts, HASH_KEY_SIZE).map_err(|e| array_error(log, e))?;
+    NgxArray::init(temp(pool, temp_pool), nelts, HASH_KEY_SIZE).map_err(|e| array_error(log, e))?;
+
+    let mut curr: Vec<NgxHashKey> = Vec::new();
+    let mut n = 0;
+
+    while n < nelts {
+        let (data, value) = names[n];
+        let mut dot = false;
+        let mut len = 0;
+        while len < data.len() {
+            if data[len] == b'.' {
+                dot = true;
+                break;
+            }
+            len += 1;
+        }
+
+        let label = &data[..len];
+        curr.push(NgxHashKey {
+            key: Some(label.to_vec()),
+            key_hash: key(label),
+            value,
+        });
+        let current = curr.len() - 1;
+
+        let dot_len = len + 1;
+        if dot {
+            len += 1;
+        }
+
+        let mut next: Vec<(&[u8], u64)> = Vec::new();
+        if data.len() != len {
+            next.push((&data[len..], value));
+        }
+
+        let mut i = n + 1;
+        while i < nelts {
+            let (other, other_value) = names[i];
+            // ngx_strncmp(names[n].key.data, names[i].key.data, len): both
+            // are NUL-terminated in C, so a shorter string compares as NUL.
+            let a = |k: usize| data.get(k).copied().unwrap_or(0);
+            let b = |k: usize| other.get(k).copied().unwrap_or(0);
+            let mut differs = false;
+            for k in 0..len {
+                if a(k) != b(k) {
+                    differs = true;
+                    break;
+                }
+                if a(k) == 0 {
+                    break;
+                }
+            }
+            if differs {
+                break;
+            }
+            if !dot && other.len() > len && other[len] != b'.' {
+                break;
+            }
+            // C: next_name->key.len = names[i].key.len - dot_len, which
+            // wraps for an exact duplicate of a dot-free name.
+            let Some(rest) = other.get(dot_len..) else {
+                return Err(NgxHashError::DuplicateWildcardName);
+            };
+            next.push((rest, other_value));
+            i += 1;
+        }
+
+        if !next.is_empty() {
+            let nested = wildcard_level(pool, temp_pool, init, key, &next, nodes, log)?;
+            if data.len() == len {
+                nodes[nested].value = value;
+            }
+            curr[current].value = ((nested as u64) << 2) | if dot { 3 } else { 2 };
+        } else if dot {
+            curr[current].value |= 1;
+        }
+
+        n = i;
+    }
+
+    let (hash, mut hash_log) = ngx_hash_init(pool, init, &curr);
+    log.append(&mut hash_log);
+    nodes.push(NgxWildcardNode {
+        hash: hash?,
+        value: 0,
+    });
+    Ok(nodes.len() - 1)
+}
+
+impl NgxWildcardHash {
+    /// The top-level `ngx_hash_wildcard_t`.
+    pub fn root(&self) -> usize {
+        self.root
+    }
+    pub fn node(&self, i: usize) -> &NgxWildcardNode {
+        &self.nodes[i]
+    }
+
+    /// `ngx_hash_find_wc_head(hwc, name, len)`: 0 is NULL.
+    pub fn find_wc_head(&self, pool: &NgxPool, name: &[u8]) -> u64 {
+        self.head(self.root, pool, name)
+    }
+
+    fn head(&self, node: usize, pool: &NgxPool, name: &[u8]) -> u64 {
+        let mut n = name.len();
+        while n > 0 {
+            if name[n - 1] == b'.' {
+                break;
+            }
+            n -= 1;
+        }
+
+        let key = ngx_hash_key(&name[n..]);
+        let value = self.nodes[node]
+            .hash
+            .find(pool, key, &name[n..])
+            .unwrap_or(0);
+
+        if value != 0 {
+            if value & 2 != 0 {
+                let nested = (value >> 2) as usize;
+                if n == 0 {
+                    if value & 1 != 0 {
+                        return 0;
+                    }
+                    return self.nodes[nested].value;
+                }
+                let v = self.head(nested, pool, &name[..n - 1]);
+                if v != 0 {
+                    return v;
+                }
+                return self.nodes[nested].value;
+            }
+
+            if value & 1 != 0 {
+                if n == 0 {
+                    return 0;
+                }
+                return value & !3;
+            }
+
+            return value;
+        }
+
+        self.nodes[node].value
+    }
+
+    /// `ngx_hash_find_wc_tail(hwc, name, len)`: 0 is NULL.
+    pub fn find_wc_tail(&self, pool: &NgxPool, name: &[u8]) -> u64 {
+        self.tail(self.root, pool, name)
+    }
+
+    fn tail(&self, node: usize, pool: &NgxPool, name: &[u8]) -> u64 {
+        let mut key = 0;
+        let mut i = 0;
+        while i < name.len() {
+            if name[i] == b'.' {
+                break;
+            }
+            key = ngx_hash(key, name[i]);
+            i += 1;
+        }
+
+        if i == name.len() {
+            return 0;
+        }
+
+        let value = self.nodes[node]
+            .hash
+            .find(pool, key, &name[..i])
+            .unwrap_or(0);
+
+        if value != 0 {
+            if value & 2 != 0 {
+                let nested = (value >> 2) as usize;
+                let v = self.tail(nested, pool, &name[i + 1..]);
+                if v != 0 {
+                    return v;
+                }
+                return self.nodes[nested].value;
+            }
+            return value;
+        }
+
+        self.nodes[node].value
+    }
+}
+
+/// `ngx_hash_find_combined`: the exact hash, then the leading and the
+/// trailing wildcard hashes (`None` where C has no table). 0 is NULL.
+pub fn ngx_hash_find_combined(
+    pool: &NgxPool,
+    exact: Option<&NgxHash>,
+    wc_head: Option<&NgxWildcardHash>,
+    wc_tail: Option<&NgxWildcardHash>,
+    key: u64,
+    name: &[u8],
+) -> u64 {
+    if let Some(hash) = exact {
+        if let Some(v) = hash.find(pool, key, name) {
+            return v;
+        }
+    }
+
+    if name.is_empty() {
+        return 0;
+    }
+
+    if let Some(h) = wc_head {
+        let v = h.find_wc_head(pool, name);
+        if v != 0 {
+            return v;
+        }
+    }
+
+    if let Some(t) = wc_tail {
+        let v = t.find_wc_tail(pool, name);
+        if v != 0 {
+            return v;
+        }
+    }
+
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,5 +1041,302 @@ mod tests {
         };
         let (r, _) = ngx_hash_init(&mut pool, &init, &[]);
         assert_eq!(r.unwrap_err(), NgxHashError::DivisionByZero);
+    }
+
+    fn dump(w: &NgxWildcardHash, pool: &NgxPool, node: usize) -> String {
+        use std::fmt::Write;
+        let n = w.node(node);
+        let mut s = String::new();
+        write!(
+            s,
+            "{{{}|v{}|{}|",
+            render(n.hash.header().unwrap()),
+            n.value / 4,
+            n.hash.size()
+        )
+        .unwrap();
+        let buckets: Vec<String> = n
+            .hash
+            .walk(pool)
+            .unwrap()
+            .into_iter()
+            .map(|b| match b {
+                None => "-".to_string(),
+                Some(NgxHashBucket { elts, end }) => {
+                    let mut out = elts.iter().fold(String::new(), |mut out, e| {
+                        write!(out, "{}:{}=", e.offset, hex(&e.name)).unwrap();
+                        if e.value & 2 != 0 {
+                            write!(out, "w{}", e.value & 3).unwrap();
+                            out.push_str(&dump(w, pool, (e.value >> 2) as usize));
+                        } else {
+                            write!(out, "d{}", e.value / 4).unwrap();
+                            if e.value & 1 != 0 {
+                                out.push_str("/1");
+                            }
+                        }
+                        out.push('+');
+                        out
+                    });
+                    write!(out, "T{end}").unwrap();
+                    out
+                }
+            })
+            .collect();
+        s.push_str(&buckets.join(";"));
+        s.push('}');
+        s
+    }
+
+    fn names(field: &str) -> Vec<NgxHashKey> {
+        if field == "-" {
+            return Vec::new();
+        }
+        field
+            .split(';')
+            .map(|item| {
+                let (h, id) = item.split_once(':').unwrap();
+                let key = unhex(h);
+                NgxHashKey {
+                    key_hash: ngx_hash_key_lc(&key),
+                    key: Some(key),
+                    value: id.parse::<u64>().unwrap() * 4,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn wildcard_hashes_match_4096_original_c_builds() {
+        let fixture = include_str!("../tests/fixtures/hash_wildcard.tsv");
+        let (mut rows, mut built, mut hits) = (0, 0, 0);
+
+        for (case, line) in fixture.lines().enumerate() {
+            let c: Vec<&str> = line.split('\t').collect();
+            assert_eq!(c.len(), 22, "fields {case}");
+            let split = c[0] == "split";
+            let size: usize = c[1].parse().unwrap();
+            let plan = if c[2] == "-" {
+                NgxAllocFaultPlan::none()
+            } else {
+                NgxAllocFaultPlan::failing(c[2].split(';').map(|v| v.parse::<u64>().unwrap()))
+            };
+
+            let created = NgxPool::with_fault_plan(size, plan).and_then(|p| {
+                if split {
+                    NgxPool::new(size).map(|t| (p, Some(t)))
+                } else {
+                    Ok((p, None))
+                }
+            });
+            let (mut pool, mut temp_pool) = match created {
+                Ok(pools) => pools,
+                Err(NgxSmallPoolError::OutOfMemory) => {
+                    assert_eq!(c[9], "NULL", "create {case}");
+                    assert_eq!(c[11], "alloc", "create log {case}");
+                    rows += 1;
+                    continue;
+                }
+                Err(e) => panic!("unexpected {e:?} {case}"),
+            };
+            assert_eq!(c[9], "OK", "create {case}");
+
+            let (max_size, bucket_size): (usize, usize) =
+                (c[3].parse().unwrap(), c[4].parse().unwrap());
+            let init = NgxHashInit {
+                max_size,
+                bucket_size,
+                wildcard_header: true,
+            };
+            let mut log = Vec::new();
+
+            let (exact, mut l) = ngx_hash_init(&mut pool, &init, &names(c[5]));
+            log.append(&mut l);
+            let mut results = vec![if exact.is_ok() { "OK" } else { "ERR" }];
+
+            let mut build = |pool: &mut NgxPool, field: &str, log: &mut Vec<NgxHashLog>| {
+                let t = match temp_pool.as_mut() {
+                    Some(t) => NgxTempPool::Other(t),
+                    None => NgxTempPool::Same,
+                };
+                let (r, mut l) = ngx_hash_wildcard_init(
+                    pool,
+                    t,
+                    max_size,
+                    bucket_size,
+                    ngx_hash_key_lc,
+                    &names(field),
+                );
+                log.append(&mut l);
+                r
+            };
+
+            let head = if exact.is_ok() {
+                Some(build(&mut pool, c[6], &mut log))
+            } else {
+                None
+            };
+            results.push(match &head {
+                None => "-",
+                Some(Ok(_)) => "OK",
+                Some(Err(_)) => "ERR",
+            });
+            let tail = if matches!(head, Some(Ok(_))) {
+                Some(build(&mut pool, c[7], &mut log))
+            } else {
+                None
+            };
+            results.push(match &tail {
+                None => "-",
+                Some(Ok(_)) => "OK",
+                Some(Err(_)) => "ERR",
+            });
+            assert_eq!(results.join(","), c[10], "results {case}");
+
+            let tags: Vec<&str> = log.iter().map(log_tag).collect();
+            assert_eq!(
+                if tags.is_empty() {
+                    "-".to_string()
+                } else {
+                    tags.join(",")
+                },
+                c[11],
+                "log {case}"
+            );
+
+            if let (Ok(exact), Some(Ok(head)), Some(Ok(tail))) = (&exact, &head, &tail) {
+                built += 1;
+                assert_eq!(dump(head, &pool, head.root()), c[12], "head {case}");
+                assert_eq!(dump(tail, &pool, tail.root()), c[13], "tail {case}");
+
+                let lookups: Vec<String> = if c[8] == "-" {
+                    Vec::new()
+                } else {
+                    c[8].split(';')
+                        .map(|q| {
+                            let name = unhex(q);
+                            let a = head.find_wc_head(&pool, &name);
+                            let b = tail.find_wc_tail(&pool, &name);
+                            let k = ngx_hash_key_lc(&name);
+                            let v = ngx_hash_find_combined(
+                                &pool,
+                                Some(exact),
+                                Some(head),
+                                Some(tail),
+                                k,
+                                &name,
+                            );
+                            if v != 0 {
+                                hits += 1;
+                            }
+                            format!("{}/{}/{}", a / 4, b / 4, v / 4)
+                        })
+                        .collect()
+                };
+                assert_eq!(
+                    if lookups.is_empty() {
+                        "-".to_string()
+                    } else {
+                        lookups.join(",")
+                    },
+                    c[14],
+                    "lookups {case}"
+                );
+            } else {
+                assert!(c[12..15].iter().all(|&f| f == "-"), "dumps {case}");
+            }
+
+            let states = |p: &NgxPool| {
+                p.block_states()
+                    .map(|(last, failed)| format!("{last}:{failed}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            };
+            let large: String = pool
+                .large_states()
+                .map(|l| if l { '1' } else { '0' })
+                .collect();
+            assert_eq!(pool.max_small().to_string(), c[15], "max {case}");
+            assert_eq!(pool.block_count().to_string(), c[16], "blocks {case}");
+            assert_eq!(pool.current_block().to_string(), c[17], "current {case}");
+            assert_eq!(states(&pool), c[18], "states {case}");
+            assert_eq!(
+                if large.is_empty() { "-" } else { &large },
+                c[19],
+                "large {case}"
+            );
+            let temp_states = temp_pool.as_ref().map_or_else(|| "-".to_string(), states);
+            assert_eq!(temp_states, c[20], "temp {case}");
+            let calls = pool.native_allocation_calls()
+                + temp_pool
+                    .as_ref()
+                    .map_or(0, |t| t.native_allocation_calls());
+            assert_eq!(calls.to_string(), c[21], "calls {case}");
+            rows += 1;
+        }
+
+        assert_eq!(rows, 4096);
+        assert!(
+            built > 2000 && hits > 10_000,
+            "fixture must exercise lookups"
+        );
+    }
+
+    #[test]
+    fn wildcard_contract_violations_are_refused() {
+        let mut pool = NgxPool::new(4096).unwrap();
+        let key = |k: &[u8], v: u64| NgxHashKey {
+            key: Some(k.to_vec()),
+            key_hash: 0,
+            value: v,
+        };
+        let (r, _) = ngx_hash_wildcard_init(
+            &mut pool,
+            NgxTempPool::Same,
+            64,
+            128,
+            ngx_hash_key_lc,
+            &[key(b"com", 5)],
+        );
+        assert_eq!(r.unwrap_err(), NgxHashError::MisalignedValue);
+        let (r, _) = ngx_hash_wildcard_init(
+            &mut pool,
+            NgxTempPool::Same,
+            64,
+            128,
+            ngx_hash_key_lc,
+            &[key(b"com", 4), key(b"com", 8)],
+        );
+        assert_eq!(r.unwrap_err(), NgxHashError::DuplicateWildcardName);
+    }
+
+    #[test]
+    fn leading_wildcard_semantics() {
+        let mut pool = NgxPool::new(4096).unwrap();
+        // "*.example.com" -> "com.example.", ".foo.com" -> "com.foo"
+        let names = [
+            NgxHashKey {
+                key: Some(b"com.example.".to_vec()),
+                key_hash: 0,
+                value: 4,
+            },
+            NgxHashKey {
+                key: Some(b"com.foo".to_vec()),
+                key_hash: 0,
+                value: 8,
+            },
+        ];
+        let (w, _) = ngx_hash_wildcard_init(
+            &mut pool,
+            NgxTempPool::Same,
+            64,
+            128,
+            ngx_hash_key_lc,
+            &names,
+        );
+        let w = w.unwrap();
+        assert_eq!(w.find_wc_head(&pool, b"www.example.com"), 4);
+        assert_eq!(w.find_wc_head(&pool, b"example.com"), 0);
+        assert_eq!(w.find_wc_head(&pool, b"www.foo.com"), 8);
+        assert_eq!(w.find_wc_head(&pool, b"foo.com"), 8);
     }
 }

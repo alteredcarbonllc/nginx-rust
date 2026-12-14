@@ -738,6 +738,23 @@ original C implementation unless the row says otherwise.
   trigger found**.
 - **Action:** Keep the alignment invariant when porting config handlers.
 
+### NRS-045 — `ngx_hash_wildcard_init()` wraps a length for duplicate dot-free names
+
+- **Location:** `src/core/ngx_hash.c` `ngx_hash_wildcard_init()`:
+  `next_name->key.len = names[i].key.len - dot_len;`
+- **Evidence:** When the first name of a group has no dot (`dot == 0`,
+  `dot_len = len + 1`) and a later name is an exact duplicate
+  (`names[i].key.len == len`), neither break condition fires and the
+  subtraction wraps to `SIZE_MAX`; the recursive call then scans and hashes
+  far past the name.
+- **Reachability:** The names come from `ngx_hash_add_key`, which rejects
+  duplicates with `NGX_BUSY`; no in-tree path passes duplicates.
+- **Rust port:** returns `NgxHashError::DuplicateWildcardName`; data values
+  that are not multiples of 4 (which C would misread as tag bits) return
+  `NgxHashError::MisalignedValue`.
+- **Status:** Caller-contract item; **no in-tree trigger found**.
+- **Action:** Keep the `ngx_hash_add_key` invariant when porting callers.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.

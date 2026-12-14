@@ -113,10 +113,9 @@ rust/
 - Готово (differential): `ngx_crc32`, `ngx_murmurhash`, `ngx_parse`,
   `ngx_parse_time`, `ngx_palloc`, `ngx_array`, `ngx_list`, `ngx_queue`,
   `ngx_rbtree`, `ngx_string`. Итого 10/43.
-- `ngx_hash.c`: Partial — готовы ключи и точный хеш (`ngx_hash_init`,
-  `ngx_hash_find`); остались wildcard (`ngx_hash_wildcard_init`,
-  `ngx_hash_find_wc_*`, `ngx_hash_find_combined`) и сборщик ключей
-  (`ngx_hash_keys_array_init`, `ngx_hash_add_key`). См. `HASH_PORT_AUDIT.md`.
+- `ngx_hash.c`: Partial — готовы ключи, точный хеш и wildcard-хеши;
+  остался сборщик ключей (`ngx_hash_keys_array_init`, `ngx_hash_add_key`).
+  См. `HASH_PORT_AUDIT.md`.
 - `ngx_string.c`: Complete (differential). Строковое rbtree работает на
   `NgxRbtree`, `ngx_pstrdup_in` — на `NgxPool`. Вне объёма модуля (раздел
   «Resolution» в `STRING_MODULE_INTEGRATION_AUDIT.md`): C ABI и замена
@@ -126,8 +125,8 @@ rust/
   Вне объёма модуля (раздел «Completion scope» в `PALLOC_PORT_AUDIT.md`):
   C ABI, реальные файловые операции, `NGX_DEBUG_PALLOC`, reset после
   регистрации cleanup (в дереве nginx не используется).
-- Все 35 фикстур подтверждены верификаторами в `rust/reference/`
-  (≈1,32 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
+- Все 36 фикстур подтверждены верификаторами в `rust/reference/`
+  (≈1,37 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
   исходные генераторы не сохранились, поэтому байт-в-байт перегенерация
   невозможна, но каждое сохранённое значение пересчитывается из
   неизменённого C. Новые фикстуры делаются по образцу `palloc_faults.c`:
@@ -139,7 +138,7 @@ rust/
 
 ## Следующие шаги
 
-1. Остаток `ngx_hash` (wildcard, сборщик ключей), затем модули `src/core`
+1. Остаток `ngx_hash` (сборщик ключей), затем модули `src/core`
    без ОС-зависимостей: `ngx_md5`,
    `ngx_sha1`, `ngx_siphash`, `ngx_radix_tree`, `ngx_json*`, `ngx_inet`.
 2. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
