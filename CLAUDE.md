@@ -110,18 +110,18 @@ rust/
 
 - Готово (differential): `ngx_crc32`, `ngx_murmurhash`, `ngx_parse`,
   `ngx_parse_time`, `ngx_palloc`, `ngx_array`, `ngx_list`, `ngx_queue`,
-  `ngx_rbtree`. Итого 9/43.
-- `ngx_string.c`: по `STRING_PORT_AUDIT.md` покрыты все 46/46 определений.
-  Статус остаётся Partial до снятия блокеров из
-  `STRING_MODULE_INTEGRATION_AUDIT.md`, в том числе настоящей
-  перебалансировки rbtree, которая зависит от `ngx_rbtree.c`.
+  `ngx_rbtree`, `ngx_string`. Итого 10/43, частично перенесённых нет.
+- `ngx_string.c`: Complete (differential). Строковое rbtree работает на
+  `NgxRbtree`, `ngx_pstrdup_in` — на `NgxPool`. Вне объёма модуля (раздел
+  «Resolution» в `STRING_MODULE_INTEGRATION_AUDIT.md`): C ABI и замена
+  заголовка, подключение к runtime, платформы кроме Linux x86_64.
 - `ngx_palloc.c`: Complete (differential), включая ветки отказа выделения
   (`NgxAllocFaultPlan`, фикстуры `palloc_faults` и `palloc_cleanup_faults`).
   Вне объёма модуля (раздел «Completion scope» в `PALLOC_PORT_AUDIT.md`):
   C ABI, реальные файловые операции, `NGX_DEBUG_PALLOC`, reset после
   регистрации cleanup (в дереве nginx не используется).
-- Все 31 фикстура подтверждены верификаторами в `rust/reference/`
-  (≈1,19 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
+- Все 33 фикстуры подтверждены верификаторами в `rust/reference/`
+  (≈1,24 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
   исходные генераторы не сохранились, поэтому байт-в-байт перегенерация
   невозможна, но каждое сохранённое значение пересчитывается из
   неизменённого C. Новые фикстуры делаются по образцу `palloc_faults.c`:
@@ -133,9 +133,8 @@ rust/
 
 ## Следующие шаги
 
-1. Перевести rbtree строк в `ngx_string` на настоящий `NgxRbtree` и снять
-   блокеры из `STRING_MODULE_INTEGRATION_AUDIT.md` → `ngx_string.c` в
-   Complete; затем `ngx_hash`.
+1. `ngx_hash`, затем остальные модули `src/core` без ОС-зависимостей
+   (`ngx_inet`, `ngx_md5`, `ngx_sha1`, `ngx_regex` и т. п.).
 2. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
    затем event-слой на tokio, сборка бинарника, `nginx-tests`,
    нагрузочное сравнение с оригиналом.
