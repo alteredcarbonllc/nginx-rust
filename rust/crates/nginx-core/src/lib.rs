@@ -42,6 +42,8 @@ pub mod ngx_string_memcpy;
 
 pub mod ngx_array;
 
+pub mod ngx_hash;
+
 pub mod ngx_list;
 
 pub mod ngx_queue;

@@ -134,6 +134,14 @@ impl NgxPool {
     pub fn native_allocation_calls(&self) -> u64 {
         self.small.native_allocation_calls()
     }
+
+    /// Records a native allocation made by code working on this pool but
+    /// outside it, such as the temporary `ngx_alloc()` array of
+    /// `ngx_hash_init`, so that it is numbered for the fault plan like C's
+    /// `malloc()` call. `Err(OutOfMemory)` if the plan fails it.
+    pub(crate) fn native_temporary_allocation(&mut self) -> Result<(), NgxSmallPoolError> {
+        self.small.native_allocation()
+    }
     pub(crate) fn pool_id(&self) -> u64 {
         self.small.pool_id()
     }
