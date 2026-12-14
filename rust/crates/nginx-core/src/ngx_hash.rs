@@ -428,10 +428,14 @@ mod tests {
     }
 
     fn hex(b: &[u8]) -> String {
+        use std::fmt::Write;
         if b.is_empty() {
             return "-".to_string();
         }
-        b.iter().map(|x| format!("{x:02x}")).collect()
+        b.iter().fold(String::new(), |mut s, x| {
+            write!(s, "{x:02x}").unwrap();
+            s
+        })
     }
 
     #[test]
@@ -567,19 +571,20 @@ mod tests {
                         .map(|b| match b {
                             None => "-".to_string(),
                             Some(NgxHashBucket { elts, end }) => {
-                                let mut s: String = elts
-                                    .iter()
-                                    .map(|e| {
-                                        format!(
-                                            "{}:{}:{}:{}+",
-                                            e.offset,
-                                            e.len,
-                                            e.value,
-                                            hex(&e.name)
-                                        )
-                                    })
-                                    .collect();
-                                s.push_str(&format!("T{end}"));
+                                use std::fmt::Write;
+                                let mut s = elts.iter().fold(String::new(), |mut s, e| {
+                                    write!(
+                                        s,
+                                        "{}:{}:{}:{}+",
+                                        e.offset,
+                                        e.len,
+                                        e.value,
+                                        hex(&e.name)
+                                    )
+                                    .unwrap();
+                                    s
+                                });
+                                write!(s, "T{end}").unwrap();
                                 s
                             }
                         })
