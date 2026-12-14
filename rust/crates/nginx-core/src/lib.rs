@@ -46,6 +46,8 @@ pub mod ngx_list;
 
 pub mod ngx_queue;
 
+pub mod ngx_rbtree;
+
 pub mod ngx_palloc;
 
 pub mod ngx_palloc_large;

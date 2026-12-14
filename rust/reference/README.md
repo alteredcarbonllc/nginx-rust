@@ -12,8 +12,8 @@ most fixtures hold seeded random inputs, so a byte-identical regeneration is
 not possible. Verification proves the property that matters: every stored
 output equals the C output for its stored input.
 
-`palloc_faults`, `palloc_cleanup_faults`, `array`, `list` and `queue` were
-created later together with their generators: the same program writes the fixture with
+`palloc_faults`, `palloc_cleanup_faults`, `array`, `list`, `queue` and
+`rbtree` were created later together with their generators: the same program writes the fixture with
 `--generate` (fixed seed) and verifies it otherwise.
 
 ## Running
