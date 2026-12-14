@@ -330,4 +330,30 @@ ref_eq_sign(ref_t *r, const char *what, const char *expected, long long actual)
 }
 
 
+/* Splits s in place at every sep; aborts beyond max parts. */
+
+static size_t
+ref_split(char *s, char sep, char **out, size_t max)
+{
+    size_t  n;
+
+    n = 0;
+
+    for ( ;; ) {
+        if (n == max) {
+            abort();
+        }
+
+        out[n++] = s;
+        s = strchr(s, sep);
+
+        if (s == NULL) {
+            return n;
+        }
+
+        *s++ = '\0';
+    }
+}
+
+
 #endif /* REF_COMMON_H */

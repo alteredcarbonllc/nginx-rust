@@ -10,11 +10,14 @@
  * never affected.
  *
  * Fault sets are written as "-" (none) or ascending "i;j;k".
- * Generation uses a fixed-seed xorshift64* sequence.
+ * Generation uses the fixed-seed sequence from rng.h.
  */
 
 #ifndef REF_PALLOC_FAULTS_H
 #define REF_PALLOC_FAULTS_H
+
+
+#include "rng.h"
 
 
 #define REF_MAX_FAULTS  16
@@ -119,31 +122,6 @@ ref_faults_format(char *out)
 
 
 /* Picks up to max distinct ascending fault numbers below limit. */
-
-static uint64_t  ref_rng_state = 0x6e67696e78727573ULL;   /* "nginxrus" */
-
-
-static uint64_t
-ref_rand(void)
-{
-    uint64_t  x;
-
-    x = ref_rng_state;
-    x ^= x >> 12;
-    x ^= x << 25;
-    x ^= x >> 27;
-    ref_rng_state = x;
-
-    return x * 0x2545f4914f6cdd1dULL;
-}
-
-
-static size_t
-ref_rand_below(size_t n)
-{
-    return n ? (size_t) (ref_rand() % n) : 0;
-}
-
 
 static void
 ref_faults_pick(size_t max, uint64_t limit, int allow_create)

@@ -12,8 +12,8 @@ most fixtures hold seeded random inputs, so a byte-identical regeneration is
 not possible. Verification proves the property that matters: every stored
 output equals the C output for its stored input.
 
-`palloc_faults` and `palloc_cleanup_faults` were created later together
-with their generators: the same program writes the fixture with
+`palloc_faults`, `palloc_cleanup_faults`, `array`, `list` and `queue` were
+created later together with their generators: the same program writes the fixture with
 `--generate` (fixed seed) and verifies it otherwise.
 
 ## Running
@@ -66,11 +66,12 @@ verifier or a verifier names a missing fixture.
 | File | Purpose |
 | --- | --- |
 | `verify.sh` | build and run the verifiers |
-| `common.h` | fixture reader, hex helpers, comparisons, report |
+| `common.h` | fixture reader, hex helpers, comparisons, `ref_split`, report |
+| `rng.h` | fixed-seed xorshift64* sequence shared by all generators |
 | `stubs.h` | `ngx_cycle` and a no-op `ngx_log_error_core()` |
 | `palloc_common.h` | `ngx_pool_t` introspection in fixture notation |
 | `palloc_trace.h` | A/N/C/M/F/R pool trace interpreter (step-wise), `free()` counter |
-| `palloc_faults.h` | numbered `posix_memalign`/`malloc` failure injection, fixed-seed PRNG |
+| `palloc_faults.h` | numbered `posix_memalign`/`malloc` failure injection |
 | `<fixture>.c` | one verifier per fixture; its header comment documents the columns and any input the C code cannot take (guarded calls) |
 
 ## Adding a fixture

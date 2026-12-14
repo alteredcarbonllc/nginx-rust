@@ -109,7 +109,8 @@ rust/
 ## Текущее состояние (2026-12-13)
 
 - Готово (differential): `ngx_crc32`, `ngx_murmurhash`, `ngx_parse`,
-  `ngx_parse_time`, `ngx_palloc`, `ngx_array`, `ngx_list`. Итого 7/43.
+  `ngx_parse_time`, `ngx_palloc`, `ngx_array`, `ngx_list`, `ngx_queue`.
+  Итого 8/43.
 - `ngx_string.c`: по `STRING_PORT_AUDIT.md` покрыты все 46/46 определений.
   Статус остаётся Partial до снятия блокеров из
   `STRING_MODULE_INTEGRATION_AUDIT.md`, в том числе настоящей
@@ -119,7 +120,7 @@ rust/
   Вне объёма модуля (раздел «Completion scope» в `PALLOC_PORT_AUDIT.md`):
   C ABI, реальные файловые операции, `NGX_DEBUG_PALLOC`, reset после
   регистрации cleanup (в дереве nginx не используется).
-- Все 29 фикстур подтверждены верификаторами в `rust/reference/`
+- Все 30 фикстур подтверждены верификаторами в `rust/reference/`
   (≈1,17 млн проверок, gcc и clang, чисто под ASan/UBSan). Для первых 25
   исходные генераторы не сохранились, поэтому байт-в-байт перегенерация
   невозможна, но каждое сохранённое значение пересчитывается из
@@ -132,8 +133,7 @@ rust/
 
 ## Следующие шаги
 
-1. Базовые структуры: `ngx_queue`, `ngx_rbtree`
-   (последний снимает блокер `ngx_string.c`), затем `ngx_hash`.
+1. `ngx_rbtree` (снимает блокер `ngx_string.c`), затем `ngx_hash`.
 2. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
    затем event-слой на tokio, сборка бинарника, `nginx-tests`,
    нагрузочное сравнение с оригиналом.
