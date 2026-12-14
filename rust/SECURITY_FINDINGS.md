@@ -718,6 +718,26 @@ original C implementation unless the row says otherwise.
 - **Action:** When porting callers, audit double-remove and re-insert paths;
   consider a checked queue type in a later hardening pass.
 
+### NRS-044 — `ngx_hash_init()` divides by zero for small bucket sizes without live names
+
+- **Location:** `src/core/ngx_hash.c` `ngx_hash_init()`:
+  `bucket_size = hinit->bucket_size - sizeof(void *);`
+  `start = nelts / (bucket_size / (2 * sizeof(void *)));`
+- **Evidence:** The per-name check `bucket_size < NGX_HASH_ELT_SIZE + 8`
+  only runs for names with data. When every `key.data` is NULL (or
+  `nelts == 0`) and `hinit->bucket_size` is 8..23, `bucket_size / 16` is 0
+  and the division traps. Values 0..7 wrap the unsigned subtraction instead
+  and continue normally.
+- **Reachability:** Every in-tree caller passes 64, `ngx_cacheline_size` or
+  a configured `*_hash_bucket_size` that is aligned up to the cache line
+  (`ngx_align(..., ngx_cacheline_size)`), so the value is 0 or a multiple
+  of 64. No in-tree trigger found.
+- **Rust port:** `ngx_hash_init` returns `NgxHashError::DivisionByZero`.
+  The `hash` fixture never generates 8..23 but covers the wrapping 0 and 7.
+- **Status:** Latent crash on a caller-contract violation; **no in-tree
+  trigger found**.
+- **Action:** Keep the alignment invariant when porting config handlers.
+
 ## Review state and workflow
 
 - All findings are **recorded / deferred**; none is labeled a confirmed exploitable vulnerability.
