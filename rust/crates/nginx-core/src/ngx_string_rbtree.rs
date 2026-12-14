@@ -1,109 +1,136 @@
-//! Index-based port of `ngx_str_rbtree_insert_value()` and
-//! `ngx_str_rbtree_lookup()` in NGINX's `src/core/ngx_string.c`.
+//! Port of `ngx_str_rbtree_insert_value()` and `ngx_str_rbtree_lookup()`
+//! from NGINX's `src/core/ngx_string.c`, on the real [`NgxRbtree`].
 //!
-//! These two functions implement **string-aware binary-tree insertion and
-//! lookup**. In the C server `ngx_rbtree_insert()` subsequently rebalances
-//! the tree. Rebalancing, deletion, pool ownership and node pointer stability
-//! belong to `ngx_rbtree.c` and are NOT implemented by this isolated adapter.
-//! NGINX orders nodes by key, string length, then unsigned byte lexicography;
-//! duplicate triples are inserted to the right. Keys are `ngx_uint_t`
-//! (64-bit on the pinned Linux x86_64 target), while lookup hashes are u32.
-//! On valid inputs differential fixtures match the two *unmodified* C
-//! functions, including link identities, color, and lookup target indices.
+//! An [`NgxStrRbtree`] is an `ngx_rbtree_t` whose nodes are
+//! `ngx_str_node_t`: the tree arena holds the `ngx_rbtree_node_t` part and a
+//! parallel vector holds each node's string (index 0 is the sentinel).
+//! [`NgxStrRbtree::insert`] is `ngx_rbtree_insert()` with
+//! `ngx_str_rbtree_insert_value()` as `tree->insert`, so the tree is
+//! rebalanced exactly as in C; [`NgxStrRbtree::delete`] is
+//! `ngx_rbtree_delete()`. Nodes are ordered by key, then string length,
+//! then `ngx_memcmp` (unsigned bytes); equal triples go right. Tree keys are
+//! `ngx_rbtree_key_t` (64-bit on the pinned target), lookup hashes `uint32_t`.
+//!
+//! [`NgxStrRbtree::insert_value`] is the bare callback (placement without
+//! rebalancing), kept for the callback-level fixture.
 
-use std::cmp::Ordering;
+use crate::ngx_rbtree::{NGX_RBTREE_SENTINEL, NgxRbtree, NgxRbtreeInsert};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NgxStrNode {
-    pub key: u64,
-    pub bytes: Vec<u8>,
-    /// Zero-based parent index; None is the NGINX sentinel / root's NULL.
-    pub parent: Option<usize>,
-    pub left: Option<usize>,
-    pub right: Option<usize>,
-    /// C insertion marks non-root nodes red; root starts black.
-    pub red: bool,
+/// `ngx_rbtree_t` of `ngx_str_node_t`.
+#[derive(Clone, Debug)]
+pub struct NgxStrRbtree {
+    tree: NgxRbtree,
+    strs: Vec<Vec<u8>>,
 }
 
-#[derive(Debug, Default)]
-pub struct NgxStrRbTree {
-    nodes: Vec<NgxStrNode>,
-    root: Option<usize>,
+impl Default for NgxStrRbtree {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
-fn compare(key: u64, bytes: &[u8], node: &NgxStrNode) -> Ordering {
-    key.cmp(&node.key)
-        .then_with(|| bytes.len().cmp(&node.bytes.len()))
-        .then_with(|| bytes.cmp(&node.bytes))
+/// The ordering of `ngx_str_rbtree_insert_value`: should `node` go left of
+/// `temp`?
+fn goes_left(tree: &NgxRbtree, strs: &[Vec<u8>], node: usize, temp: usize) -> bool {
+    let (nk, tk) = (tree.node(node).key, tree.node(temp).key);
+
+    if nk != tk {
+        return nk < tk;
+    }
+
+    let (n, t) = (&strs[node], &strs[temp]);
+
+    if n.len() != t.len() {
+        return n.len() < t.len();
+    }
+
+    // ngx_memcmp(n->str.data, t->str.data, n->str.len) < 0
+    n.as_slice() < t.as_slice()
 }
 
-impl NgxStrRbTree {
+impl NgxStrRbtree {
+    /// `ngx_rbtree_init(tree, &sentinel, ngx_str_rbtree_insert_value)`.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            // The built-in kind is never used: inserts pass the string
+            // callback explicitly.
+            tree: NgxRbtree::new(NgxRbtreeInsert::Value),
+            strs: vec![Vec::new()],
+        }
     }
 
-    pub fn root(&self) -> Option<usize> {
-        self.root
+    /// Adds an unlinked `ngx_str_node_t` with this key and string.
+    pub fn add_node(&mut self, key: u64, bytes: &[u8]) -> usize {
+        let node = self.tree.add_node();
+        self.tree.node_mut(node).key = key;
+        self.strs.push(bytes.to_vec());
+        node
     }
 
-    pub fn nodes(&self) -> &[NgxStrNode] {
-        &self.nodes
+    pub fn tree(&self) -> &NgxRbtree {
+        &self.tree
+    }
+    pub fn root(&self) -> usize {
+        self.tree.root()
+    }
+    /// The string of a node (`str` of `ngx_str_node_t`).
+    pub fn str(&self, node: usize) -> &[u8] {
+        &self.strs[node]
     }
 
-    /// Insert a newly owned byte string, returning its zero-based node index.
-    /// This models the original insertion callback only: no rebalancing occurs.
-    /// The eventual core rbtree port must provide rotation-aware integration.
-    pub fn insert(&mut self, key: u64, bytes: &[u8]) -> usize {
-        let index = self.nodes.len();
-        self.nodes.push(NgxStrNode {
-            key,
-            bytes: bytes.to_vec(),
-            parent: None,
-            left: None,
-            right: None,
-            red: true,
+    /// `ngx_rbtree_insert()` with `ngx_str_rbtree_insert_value()`.
+    pub fn insert(&mut self, node: usize) {
+        let strs = &self.strs;
+        self.tree.insert_with(node, |tree, temp, node| {
+            tree.link_below(temp, node, |t, n, tp| goes_left(t, strs, n, tp));
         });
+    }
 
-        let Some(mut current) = self.root else {
-            self.root = Some(index);
-            self.nodes[index].red = false;
-            return index;
-        };
+    /// `ngx_str_rbtree_insert_value(temp, node, sentinel)` alone: links
+    /// `node` below `temp` and colours it red, without rebalancing. On an
+    /// empty tree use [`insert`](Self::insert), as C's `ngx_rbtree_insert`
+    /// handles the first node without calling the callback.
+    pub fn insert_value(&mut self, temp: usize, node: usize) {
+        let strs = &self.strs;
+        self.tree
+            .link_below(temp, node, |t, n, tp| goes_left(t, strs, n, tp));
+    }
 
-        loop {
-            let go_left = compare(key, bytes, &self.nodes[current]) == Ordering::Less;
-            let next = if go_left {
-                self.nodes[current].left
-            } else {
-                self.nodes[current].right
-            };
-            if let Some(next_index) = next {
-                current = next_index;
+    /// `ngx_rbtree_delete()`.
+    pub fn delete(&mut self, node: usize) {
+        self.tree.delete(node);
+    }
+
+    /// `ngx_str_rbtree_lookup(tree, val, hash)`: the first node on the search
+    /// path with an equal (key, length, bytes) triple.
+    pub fn lookup(&self, hash: u32, bytes: &[u8]) -> Option<usize> {
+        let hash = u64::from(hash);
+        let mut node = self.tree.root();
+
+        while node != NGX_RBTREE_SENTINEL {
+            let n = self.tree.node(node);
+            let next =
+                |left: bool| if left { n.left } else { n.right }.expect("linked node has children");
+
+            if hash != n.key {
+                node = next(hash < n.key);
                 continue;
             }
-            if go_left {
-                self.nodes[current].left = Some(index);
-            } else {
-                self.nodes[current].right = Some(index);
-            }
-            self.nodes[index].parent = Some(current);
-            return index;
-        }
-    }
 
-    /// Look up by 32-bit NGINX string hash and exact, length-aware byte value.
-    /// A duplicate triple matches the first node encountered on the search
-    /// path, as in the original C. NUL has no terminating-string semantics.
-    pub fn lookup(&self, hash: u32, bytes: &[u8]) -> Option<usize> {
-        let mut current = self.root;
-        while let Some(index) = current {
-            let node = &self.nodes[index];
-            match compare(u64::from(hash), bytes, node) {
-                Ordering::Less => current = node.left,
-                Ordering::Greater => current = node.right,
-                Ordering::Equal => return Some(index),
+            let s = &self.strs[node];
+
+            if bytes.len() != s.len() {
+                node = next(bytes.len() < s.len());
+                continue;
+            }
+
+            match bytes.cmp(s.as_slice()) {
+                std::cmp::Ordering::Less => node = next(true),
+                std::cmp::Ordering::Greater => node = next(false),
+                std::cmp::Ordering::Equal => return Some(node),
             }
         }
+
         None
     }
 }
@@ -136,80 +163,164 @@ mod tests {
             .collect()
     }
 
-    fn one_based(idx: Option<usize>) -> usize {
-        idx.map_or(0, |v| v + 1)
+    /// Link as the old fixture writes it: NULL and the sentinel are both 0.
+    fn zero_based(link: Option<usize>) -> usize {
+        link.unwrap_or(NGX_RBTREE_SENTINEL)
     }
 
+    /// Callback-level fixture: ngx_str_rbtree_insert_value() without
+    /// rebalancing (first node through the empty-tree branch of
+    /// ngx_rbtree_insert), then ngx_str_rbtree_lookup().
     #[test]
-    fn matches_unmodified_original_nginx_c() {
+    fn insert_value_callback_matches_unmodified_c() {
         let fixtures = include_str!("../tests/fixtures/string_rbtree.tsv");
         assert_eq!(fixtures.lines().count(), 8192);
         for (case, line) in fixtures.lines().enumerate() {
             let cols: Vec<_> = line.split('\t').collect();
             assert_eq!(cols.len(), 5, "fixture {case}");
-            let entries = parse_items(cols[0]);
-            let queries = parse_items(cols[1]);
-            let root_expected: usize = cols[2].parse().unwrap();
-            let shape_expected = cols[3];
-            let hits_expected = cols[4];
-            let mut tree = NgxStrRbTree::new();
-            for (key, bytes) in &entries {
-                tree.insert(*key, bytes);
+            let mut tree = NgxStrRbtree::new();
+            for (i, (key, bytes)) in parse_items(cols[0]).iter().enumerate() {
+                let node = tree.add_node(*key, bytes);
+                if i == 0 {
+                    tree.insert(node);
+                } else {
+                    let root = tree.root();
+                    tree.insert_value(root, node);
+                }
             }
-            assert_eq!(one_based(tree.root()), root_expected, "root {case}");
-            let topology = tree
-                .nodes()
-                .iter()
-                .map(|n| {
+            assert_eq!(tree.root().to_string(), cols[2], "root {case}");
+            let topology = (1..tree.tree().node_count())
+                .map(|i| {
+                    let n = tree.tree().node(i);
                     format!(
                         "{},{},{},{}",
-                        one_based(n.parent),
-                        one_based(n.left),
-                        one_based(n.right),
-                        u8::from(n.red)
+                        zero_based(n.parent),
+                        zero_based(n.left),
+                        zero_based(n.right),
+                        n.color
                     )
                 })
                 .collect::<Vec<_>>()
                 .join(";");
             assert_eq!(
                 if topology.is_empty() { "-" } else { &topology },
-                shape_expected,
+                cols[3],
                 "links {case}"
             );
-            let hits = queries
+            let hits = parse_items(cols[1])
                 .iter()
-                .map(|(hash, bytes)| one_based(tree.lookup(u32::try_from(*hash).unwrap(), bytes)))
-                .map(|n| n.to_string())
+                .map(|(hash, bytes)| {
+                    tree.lookup(u32::try_from(*hash).unwrap(), bytes)
+                        .unwrap_or(0)
+                        .to_string()
+                })
                 .collect::<Vec<_>>()
                 .join(",");
             assert_eq!(
                 if hits.is_empty() { "-" } else { &hits },
-                hits_expected,
+                cols[4],
                 "lookup {case}"
             );
         }
     }
 
+    /// Full NGINX usage: ngx_rbtree_insert/ngx_rbtree_delete with the string
+    /// callback, rebalancing included, and lookups in between.
+    #[test]
+    fn balanced_string_tree_matches_4096_original_c_traces() {
+        let fixture = include_str!("../tests/fixtures/string_rbtree_balanced.tsv");
+        let mut rows = 0;
+        let mut hits = 0;
+
+        for (case, line) in fixture.lines().enumerate() {
+            let c: Vec<&str> = line.split('\t').collect();
+            assert_eq!(c.len(), 5, "fields {case}");
+            let n: usize = c[0].parse().unwrap();
+            let mut tree = NgxStrRbtree::new();
+            for _ in 1..n {
+                tree.add_node(0, b"");
+            }
+            let mut out = Vec::new();
+
+            for op in c[1].split(',') {
+                let p: Vec<&str> = op.split(':').collect();
+                let token = match p[0] {
+                    "I" => {
+                        let x: usize = p[1].parse().unwrap();
+                        tree.tree.node_mut(x).key = p[2].parse().unwrap();
+                        tree.strs[x] = parse_bytes(p[3]);
+                        tree.insert(x);
+                        tree.root().to_string()
+                    }
+                    "D" => {
+                        tree.delete(p[1].parse().unwrap());
+                        tree.root().to_string()
+                    }
+                    "L" => match tree.lookup(p[1].parse().unwrap(), &parse_bytes(p[2])) {
+                        Some(x) => {
+                            hits += 1;
+                            x.to_string()
+                        }
+                        None => "-".to_string(),
+                    },
+                    other => panic!("unknown op {other} {case}"),
+                };
+                out.push(token);
+            }
+
+            assert_eq!(out.join(","), c[2], "outputs {case}");
+            assert_eq!(tree.root().to_string(), c[3], "root {case}");
+            let link = |l: Option<usize>| l.map_or_else(|| "N".to_string(), |i| i.to_string());
+            let nodes = (0..tree.tree().node_count())
+                .map(|i| {
+                    let x = tree.tree().node(i);
+                    format!(
+                        "{},{},{},{},{}",
+                        link(x.parent),
+                        link(x.left),
+                        link(x.right),
+                        x.color,
+                        x.key
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(";");
+            assert_eq!(nodes, c[4], "nodes {case}");
+            rows += 1;
+        }
+
+        assert_eq!(rows, 4096);
+        assert!(hits > 5000, "fixture must exercise successful lookups");
+    }
+
     #[test]
     fn preserves_duplicates_binary_bytes_and_empty_strings() {
-        let mut tree = NgxStrRbTree::new();
+        let mut tree = NgxStrRbtree::new();
         assert_eq!(tree.lookup(7, b""), None);
-        let a = tree.insert(7, b"a\0b");
-        let b = tree.insert(7, b"a\0b");
-        let c = tree.insert(7, b"");
-        assert_eq!(tree.lookup(7, b"a\0b"), Some(a));
+        let a = tree.add_node(7, b"a\0b");
+        let b = tree.add_node(7, b"a\0b");
+        let c = tree.add_node(7, b"");
+        for x in [a, b, c] {
+            tree.insert(x);
+        }
+        let found = tree.lookup(7, b"a\0b").unwrap();
+        assert!(found == a || found == b);
         assert_eq!(tree.lookup(7, b""), Some(c));
-        assert_eq!(tree.nodes()[b].parent, Some(a));
-        assert!(tree.nodes()[b].red);
-        assert!(!tree.nodes()[a].red);
+        assert_eq!(tree.str(b), b"a\0b");
+        tree.delete(found);
+        assert_eq!(
+            tree.lookup(7, b"a\0b"),
+            Some(if found == a { b } else { a })
+        );
     }
 
     #[test]
     fn distinguishes_u64_tree_keys_from_u32_lookup_hashes() {
-        let mut tree = NgxStrRbTree::new();
-        let a = tree.insert(1u64 << 32, b"x");
-        let b = tree.insert(0, b"x");
-        assert_eq!(tree.root(), Some(a));
+        let mut tree = NgxStrRbtree::new();
+        let a = tree.add_node(1u64 << 32, b"x");
+        let b = tree.add_node(0, b"x");
+        tree.insert(a);
+        tree.insert(b);
         assert_eq!(tree.lookup(0, b"x"), Some(b));
         assert_eq!(tree.lookup(0, b"y"), None);
     }

@@ -1,7 +1,13 @@
 # ngx_string.c — final definition-coverage and integration audit
 
+**Current status (2026-12-14, `523c4df`): COMPLETE (differential).**
+Blockers 1 and 2 are resolved with new differential evidence; blockers 3–6
+are integration work outside module completion, the same scope every other
+completed module uses. See "Resolution" at the end. The sections up to
+"Decision" are the original 2026-12-06 audit, kept as history.
+
 **Checkpoint:** `fbfde4b537a4969033ff2201a0cc17eb219fd71c` (`feat/tokio-runtime`, 2026-12-06).
-**Verdict: PARTIAL — definition coverage verified; replacement integration NOT verified.**
+**Verdict (2026-12-06): PARTIAL — definition coverage verified; replacement integration NOT verified.**
 **Scope:** pinned original `src/core/ngx_string.c` and `ngx_string.h`, Rust
 `nginx-core` crate, current `nginx-runtime` crate and current porting registers.
 No original C files or Rust implementation files were changed by this audit.
@@ -73,3 +79,23 @@ Keep `src/core/ngx_string.c` Partial until integration blockers are addressed
 or the project formally narrows the definition of its completion gate.
 Next: inventory C-header call sites and dependency contracts, then coordinate
 `ngx_palloc.c` and `ngx_rbtree.c` without altering original NGINX C.
+
+## Resolution (2026-12-14)
+
+| Blocker | Resolution | Evidence |
+| --- | --- | --- |
+| 1. Pool ownership | **Resolved.** `ngx_pstrdup_in(&mut NgxPool, src)` runs on the completed `ngx_palloc` port and returns the allocation handle (the C pointer); `NgxPool` implements `NgxBytePool`. | `string_pstrdup_pool`: 4,096 C traces of `ngx_pstrdup` on the unmodified pool with numbered native allocation failures; 29,080 duplicates (small and large), contents at the end, pool states, native call counts. Mutation check: an aligned `palloc` instead of `pnalloc` fails the test. |
+| 2. Tree integration | **Resolved.** `NgxStrRbtree` is the completed `NgxRbtree` with `ngx_str_rbtree_insert_value` as `tree->insert`; insert rebalances and delete works exactly as in C; node indices are stable arena indices. | `string_rbtree_balanced`: 4,096 C traces of `ngx_rbtree_insert`/`ngx_rbtree_delete` with the string callback and `ngx_str_rbtree_lookup` (~75k deletes, key/length/`memcmp` ties, duplicates); every node field compared. The original 8,192-scenario fixture now checks `insert_value` as a bare callback. Mutation check: sending equal triples left fails both fixtures. |
+| 3. Header and caller API | **Out of module scope.** C pointer/length types, varargs, macro return conventions and a C ABI are integration work for the whole core, as for `ngx_palloc` and every other completed module. The 25 header macros and 2 inline functions are listed above; callers will use the Rust APIs when their modules are ported. | — |
+| 4. Runtime wiring | **Out of module scope.** No completed module is wired into `nginx-runtime` yet. | — |
+| 5. Platform/build matrix | **Out of module scope.** All fixtures are Linux x86_64/glibc with default build options (`NGX_MEMCPY_LIMIT` variants are covered by `string_memcpy`); other targets are a project-wide gate. | — |
+| 6. Safety triage | **Ongoing, project-wide.** NRS entries stay open under the defer-fixes policy; C verifiers run under ASan/UBSan in CI. | `SECURITY_FINDINGS.md` |
+
+### Completion scope
+
+`src/core/ngx_string.c` counts as **Complete (differential)**: all 46 C
+definitions are ported and differentially tested (now 18 `ngx_string`
+fixtures, all verified against the unmodified C by `rust/reference/`), and
+the two definitions that depend on other core modules run on their real
+ports. Not claimed: a C ABI or drop-in header replacement, runtime use,
+platforms other than Linux x86_64/glibc, and resolution of the NRS items.

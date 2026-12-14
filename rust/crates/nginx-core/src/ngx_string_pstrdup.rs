@@ -1,15 +1,44 @@
 //! Byte-preserving port of `ngx_pstrdup()` from `src/core/ngx_string.c`.
 //! The original requests `src->len` bytes from `ngx_pnalloc()`, returns NULL
 //! if allocation fails, and copies exactly that many bytes without appending
-//! a NUL. The Rust allocator is injected until `ngx_palloc.c` is ported.
-//! Differential vectors run the **unchanged C function** with a controlled
-//! `ngx_pnalloc` test stub on Linux x86_64.
+//! a NUL.
+//!
+//! [`ngx_pstrdup_in`] runs it on the real [`NgxPool`] and returns the
+//! allocation handle (the C pointer); it is differentially tested against
+//! the unmodified C pool, native allocation failures included.
+//! [`ngx_pstrdup`] keeps the allocator-agnostic form over [`NgxBytePool`],
+//! which `NgxPool` implements; its callback-level fixture uses a controlled
+//! `ngx_pnalloc` stub.
 
-/// Minimal safe NGINX pool-allocation contract for an exact-size byte region.
-/// Integration with the real Rust pool allocator and pool lifetime will follow
-/// when `ngx_palloc.c` is ported; this trait is not itself a pool implementation.
+use crate::ngx_palloc::NgxSmallPoolError;
+use crate::ngx_palloc_large::{NgxPool, NgxPoolAllocation};
+
+/// Exact-size, unaligned byte allocation (`ngx_pnalloc`), as used by
+/// `ngx_pstrdup`. Implemented by [`NgxPool`].
 pub trait NgxBytePool {
     fn pnalloc(&mut self, requested_size: usize) -> Option<&mut [u8]>;
+}
+
+impl NgxBytePool for NgxPool {
+    fn pnalloc(&mut self, requested_size: usize) -> Option<&mut [u8]> {
+        let allocation = NgxPool::pnalloc(self, requested_size).ok()?;
+        self.bytes_mut(allocation)
+    }
+}
+
+/// `ngx_pstrdup(pool, src)` on the real pool: `ngx_pnalloc(src.len())`, then
+/// an exact copy. Returns the allocation (the C pointer) or the pool error
+/// (C returns NULL).
+pub fn ngx_pstrdup_in(
+    pool: &mut NgxPool,
+    src: &[u8],
+) -> Result<NgxPoolAllocation, NgxSmallPoolError> {
+    let allocation = pool.pnalloc(src.len())?;
+    pool.bytes_mut(allocation)
+        .and_then(|b| b.get_mut(..src.len()))
+        .expect("fresh allocation holds src.len() bytes")
+        .copy_from_slice(src);
+    Ok(allocation)
 }
 
 /// Allocate and duplicate exactly `src.len()` bytes in a caller-supplied pool.
@@ -142,5 +171,127 @@ mod tests {
         let mut empty = FixturePool::new(false);
         assert!(ngx_pstrdup(&mut empty, b"").unwrap().is_empty());
         assert_eq!(empty.request, Some(0));
+    }
+
+    #[test]
+    fn real_pool_matches_4096_original_c_traces_with_injected_failures() {
+        use crate::ngx_palloc::NgxAllocFaultPlan;
+
+        fn render(a: NgxPoolAllocation) -> String {
+            match a {
+                NgxPoolAllocation::Small(v) => format!("S{}:{}", v.block(), v.offset()),
+                NgxPoolAllocation::Large { slot, .. } => format!("L{slot}"),
+            }
+        }
+        fn unhex(s: &str) -> Vec<u8> {
+            if s == "-" {
+                return Vec::new();
+            }
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+                .collect()
+        }
+
+        let fixture = include_str!("../tests/fixtures/string_pstrdup_pool.tsv");
+        let mut rows = 0;
+
+        for (case, line) in fixture.lines().enumerate() {
+            let c: Vec<&str> = line.split('\t').collect();
+            assert_eq!(c.len(), 12, "fields {case}");
+            let plan = if c[1] == "-" {
+                NgxAllocFaultPlan::none()
+            } else {
+                NgxAllocFaultPlan::failing(c[1].split(';').map(|v| v.parse::<u64>().unwrap()))
+            };
+            let mut pool = match NgxPool::with_fault_plan(c[0].parse().unwrap(), plan) {
+                Ok(pool) => pool,
+                Err(NgxSmallPoolError::OutOfMemory) => {
+                    assert_eq!(c[3], "NULL", "create {case}");
+                    assert!(c[4..11].iter().all(|&f| f == "-"), "columns {case}");
+                    assert_eq!(c[11], "1", "calls {case}");
+                    rows += 1;
+                    continue;
+                }
+                Err(e) => panic!("unexpected {e:?} {case}"),
+            };
+            assert_eq!(c[3], "OK", "create {case}");
+
+            let mut dups = Vec::new();
+            let mut out = Vec::new();
+            for op in c[2].split(',') {
+                let (kind, arg) = op.split_once(':').unwrap();
+                let token = match kind {
+                    "S" => {
+                        let src = unhex(arg);
+                        match ngx_pstrdup_in(&mut pool, &src) {
+                            Ok(a) => {
+                                dups.push((a, src));
+                                render(a)
+                            }
+                            Err(NgxSmallPoolError::OutOfMemory) => "NULL".to_string(),
+                            Err(e) => panic!("unexpected {e:?} {case}"),
+                        }
+                    }
+                    "A" => match pool.palloc(arg.parse().unwrap()) {
+                        Ok(a) => {
+                            pool.bytes_mut(a).unwrap().fill(0x39);
+                            render(a)
+                        }
+                        Err(NgxSmallPoolError::OutOfMemory) => "NULL".to_string(),
+                        Err(e) => panic!("unexpected {e:?} {case}"),
+                    },
+                    other => panic!("unknown op {other} {case}"),
+                };
+                out.push(token);
+            }
+            assert_eq!(out.join(","), c[4], "operations {case}");
+
+            let intact = dups
+                .iter()
+                .filter(|(a, src)| {
+                    pool.bytes(*a).and_then(|b| b.get(..src.len())) == Some(&src[..])
+                })
+                .count();
+            assert_eq!(
+                format!("{intact}/{}", dups.len()),
+                c[5],
+                "duplicates {case}"
+            );
+
+            let states: Vec<String> = pool
+                .block_states()
+                .map(|(last, failed)| format!("{last}:{failed}"))
+                .collect();
+            let large: String = pool
+                .large_states()
+                .map(|live| if live { '1' } else { '0' })
+                .collect();
+            assert_eq!(pool.max_small().to_string(), c[6], "max {case}");
+            assert_eq!(pool.block_count().to_string(), c[7], "blocks {case}");
+            assert_eq!(pool.current_block().to_string(), c[8], "current {case}");
+            assert_eq!(states.join(","), c[9], "states {case}");
+            assert_eq!(
+                if large.is_empty() { "-" } else { &large },
+                c[10],
+                "large {case}"
+            );
+            assert_eq!(
+                pool.native_allocation_calls().to_string(),
+                c[11],
+                "calls {case}"
+            );
+            rows += 1;
+        }
+
+        assert_eq!(rows, 4096);
+    }
+
+    #[test]
+    fn byte_pool_trait_on_the_real_pool() {
+        let mut pool = NgxPool::new(1024).unwrap();
+        let copy = ngx_pstrdup(&mut pool, b"ab\0c").unwrap();
+        assert_eq!(copy, b"ab\0c");
+        assert_eq!(ngx_pstrdup(&mut pool, b"").unwrap(), b"");
     }
 }
