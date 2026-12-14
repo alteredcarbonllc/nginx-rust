@@ -133,8 +133,8 @@ rust/
 
 ## Следующие шаги
 
-1. `ngx_hash`, затем остальные модули `src/core` без ОС-зависимостей
-   (`ngx_inet`, `ngx_md5`, `ngx_sha1`, `ngx_regex` и т. п.).
+1. `ngx_hash`, затем модули `src/core` без ОС-зависимостей: `ngx_md5`,
+   `ngx_sha1`, `ngx_siphash`, `ngx_radix_tree`, `ngx_json*`, `ngx_inet`.
 2. Позже: санитайзеры (ASan/UBSan) на C для находок NRS, cargo-fuzz,
    затем event-слой на tokio, сборка бинарника, `nginx-tests`,
    нагрузочное сравнение с оригиналом.
